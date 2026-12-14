@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext.jsx';
 import CompanyLogoField from '../components/common/CompanyLogoField.jsx';
 import ThemeToggle from '../components/common/ThemeToggle.jsx';
-import { isSupabaseConfigured } from '../services/supabaseClient.js';
+import { isSupabaseConfigured, supabase } from '../services/supabaseClient.js';
 
 export function LoginPage() {
   const { login, loginWithGoogle } = useApp();
@@ -15,10 +15,12 @@ export function LoginPage() {
   const [remember, setRemember] = useState(true);
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
   async function continueWithGoogle() {
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       await loginWithGoogle();
@@ -27,8 +29,33 @@ export function LoginPage() {
       setBusy(false);
     }
   }
+  async function requestPasswordReset() {
+    setError('');
+    setNotice('');
+    if (!isSupabaseConfigured || !supabase) {
+      setNotice('Password reset is unavailable in demo mode. Configure Supabase to receive reset emails.');
+      return;
+    }
+    if (!email.trim()) {
+      setError('Enter your email address above to request a reset link.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (resetError) throw resetError;
+      setNotice('If an account exists for this email, password reset instructions have been sent.');
+    } catch (reason) {
+      setError(reason.message || 'Unable to send password reset instructions.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function loginWithDemo(demoEmail) {
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       const user = await login(demoEmail, 'HireHubDemo2026!', true);
@@ -43,6 +70,7 @@ export function LoginPage() {
   async function submit(event) {
     event.preventDefault();
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       const user = await login(email, password, remember);
@@ -58,11 +86,14 @@ export function LoginPage() {
       <form onSubmit={submit} className="auth-form">
         <label className="field-label">Email address<div className="input-wrap"><Mail size={17} /><input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></div></label>
         <label className="field-label">Password<div className="input-wrap"><LockKeyhole size={17} /><input type={visible ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /><button className="input-icon-button" type="button" onClick={() => setVisible(!visible)} aria-label={visible ? 'Hide password' : 'Show password'}>{visible ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
+        <button className="auth-forgot-link" type="button" onClick={requestPasswordReset} disabled={busy}>Forgot password?</button>
         <label className="checkbox-field"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /> Keep me signed in on this browser</label>
         {error && <p className="form-message error-message" role="alert">{error}</p>}
+        {notice && <p className="auth-inline-notice" role="status">{notice}</p>}
         <button className="button button-primary button-full" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} /></button>
       </form>
       {isSupabaseConfigured && <GoogleAuthOption busy={busy} onClick={continueWithGoogle} />}
+      {!isSupabaseConfigured && <p className="auth-inline-notice" role="status">Google sign-in is unavailable until Supabase environment variables are configured.</p>}
       <div className="demo-login-control">
         <button className="demo-login-trigger" type="button" aria-expanded={demoMenuOpen} aria-controls="demo-login-menu" onClick={() => { setError(''); setDemoMenuOpen((open) => !open); }} disabled={busy}>
           Login with Demo Account <ChevronDown size={14} />
