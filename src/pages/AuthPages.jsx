@@ -126,6 +126,7 @@ export function RegisterPage() {
   const [email, setEmail] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [companyLogo, setCompanyLogo] = useState('');
+  const [companyLogoFile, setCompanyLogoFile] = useState(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [visible, setVisible] = useState(false);
@@ -154,7 +155,8 @@ export function RegisterPage() {
         password,
         role,
         companyName: role === 'recruiter' ? companyName : '',
-        companyLogo: role === 'recruiter' ? companyLogo : '',
+        companyLogo: role === 'recruiter' && !isSupabaseConfigured ? companyLogo : '',
+        companyLogoFile: role === 'recruiter' ? companyLogoFile : null,
       });
       navigate(user.role === 'recruiter' ? '/recruiter/dashboard' : '/job-seeker/dashboard', { replace: true });
     } catch (reason) {
@@ -168,7 +170,7 @@ export function RegisterPage() {
     </div>
     {role === 'recruiter' && <section className="recruiter-company-fields" aria-label="Company information">
       <label className="field-label">Company name<div className="input-wrap"><Building2 size={17} /><input required autoComplete="organization" value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Your company name" /></div></label>
-      <div className="field-label">Company Logo (Optional)<CompanyLogoField companyName={companyName} logo={companyLogo} onChange={setCompanyLogo} /></div>
+      <div className="field-label">Company Logo (Optional)<CompanyLogoField companyName={companyName} logo={companyLogo} onChange={setCompanyLogo} deferUpload={isSupabaseConfigured} onFileSelected={setCompanyLogoFile} /></div>
     </section>}
     {isSupabaseConfigured && <GoogleAuthOption busy={busy} onClick={continueWithGoogle} />}
     <form onSubmit={submit} className="auth-form">
@@ -193,6 +195,7 @@ export function GoogleOnboardingPage() {
   const [role, setRole] = useState(searchParams.get('role') === 'recruiter' ? 'recruiter' : 'seeker');
   const [companyName, setCompanyName] = useState('');
   const [companyLogo, setCompanyLogo] = useState('');
+  const [companyLogoFile, setCompanyLogoFile] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -201,7 +204,12 @@ export function GoogleOnboardingPage() {
     setError('');
     setBusy(true);
     try {
-      const account = await completeGoogleOnboarding({ role, companyName, companyLogo });
+      const account = await completeGoogleOnboarding({
+        role,
+        companyName,
+        companyLogo: role === 'recruiter' && !isSupabaseConfigured ? companyLogo : '',
+        companyLogoFile: role === 'recruiter' ? companyLogoFile : null,
+      });
       navigate(account.role === 'recruiter' ? '/recruiter/dashboard' : '/job-seeker/dashboard', { replace: true });
     } catch (reason) {
       setError(reason.message || 'Unable to finish setting up your account.');
@@ -218,7 +226,7 @@ export function GoogleOnboardingPage() {
       </div>
       {role === 'recruiter' && <section className="recruiter-company-fields" aria-label="Company information">
         <label className="field-label">Company name<div className="input-wrap"><Building2 size={17} /><input required autoComplete="organization" value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Your company name" /></div></label>
-        <div className="field-label">Company Logo (Optional)<CompanyLogoField companyName={companyName} logo={companyLogo} onChange={setCompanyLogo} /></div>
+        <div className="field-label">Company Logo (Optional)<CompanyLogoField companyName={companyName} logo={companyLogo} onChange={setCompanyLogo} deferUpload={isSupabaseConfigured} onFileSelected={setCompanyLogoFile} /></div>
       </section>}
       {error && <p className="form-message error-message" role="alert">{error}</p>}
       <button className="button button-primary button-full" type="submit" disabled={busy}>{busy ? 'Saving your account…' : 'Finish setup'} <ArrowRight size={16} /></button>

@@ -9,6 +9,7 @@ import SkillLearningPathModal from '../components/upskill/SkillLearningPathModal
 import SkillRelatedJobsModal from '../components/upskill/SkillRelatedJobsModal.jsx';
 import { fetchUserPreparationState, loadUserPreparationState, saveUserPreparationState, getSkillLearningPath } from '../services/preparationService.js';
 import { isSupabaseConfigured } from '../services/supabaseClient.js';
+import { isPrivateResumeReference, uploadResumeFile, validateResumeFile } from '../services/resumeService.js';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { formatDate, getEligibility, matchScore, profileCompletion } from '../utils/jobUtils.js';
@@ -83,6 +84,9 @@ export function SeekerProfile() {
   const { user, profile, updateProfile } = useApp();
   const [form, setForm] = useState({ ...profile, name: user.name, email: user.email, skills: (profile.skills || []).join(', ') });
   const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [resumeUploading, setResumeUploading] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
   useEffect(() => {
     if (!resumeOpen) return undefined;
@@ -97,20 +101,51 @@ export function SeekerProfile() {
   const field = (name, label, placeholder = '', optional = false) => <label className="field-label">{label}{optional && <span className="optional-label"> · Optional</span>}<input value={form[name] || ''} placeholder={placeholder} onChange={(event) => setForm({ ...form, [name]: event.target.value })} /></label>;
   async function submit(event) {
     event.preventDefault();
+    setMessage('');
+    setError('');
+    setSaving(true);
     try {
       if (!form.name.trim() || !form.email.trim()) throw new Error('Name and email are required.');
       await updateProfile({ ...form, skills: parsedSkills });
       setMessage('Your profile has been saved.');
-    } catch (error) { setMessage(error.message); }
+    } catch (reason) {
+      setError(reason.message || 'Unable to save your profile.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function uploadResume(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setMessage('');
+    setError('');
+    setResumeUploading(true);
+    try {
+      const validationError = await validateResumeFile(file);
+      if (validationError) throw new Error(validationError);
+      if (!isSupabaseConfigured) {
+        throw new Error('PDF uploads require Supabase. In demo mode, paste a shareable resume URL instead.');
+      }
+      const resumeReference = await uploadResumeFile(file, user.id);
+      await updateProfile({ resume: resumeReference });
+      setForm((current) => ({ ...current, resume: resumeReference }));
+      setMessage('Your PDF resume was uploaded and saved privately.');
+    } catch (reason) {
+      setError(reason.message || 'Unable to upload your resume.');
+    } finally {
+      setResumeUploading(false);
+    }
   }
   return <div><PageHeading eyebrow="YOUR PROFILE" title="Show what you can do." subtitle="A complete profile helps the right opportunities find you." />
     <div className="profile-progress"><div><strong>Profile completeness</strong><span>{completion}%</span></div><div className="progress-track"><span style={{ width: `${completion}%` }} /></div><p>Required details are kept simple. Add optional details whenever you're ready.</p></div>
     <form className="profile-form" onSubmit={submit}>
       <section className="form-section"><h2>Personal information</h2><p>Your contact and education details.</p><div className="form-grid">{field('name', 'Full name', user.name)}{field('email', 'Email', user.email)}{field('phone', 'Phone number', '+91', true)}{field('college', 'College or university', 'Your institution')}{field('degree', 'Degree', 'B.Tech, B.Com, etc.')}{field('branch', 'Branch / discipline', 'e.g. CSE, ECE, Design')}{field('graduationYear', 'Graduation year', '2027')}{field('semester', 'Current semester', 'e.g. 5th', true)}{field('cgpa', 'CGPA', 'e.g. 8.2 / 10', true)}{field('preferredLocation', 'Preferred location', 'City or Remote')}</div></section>
-      <section className="form-section"><h2>Professional information</h2><p>Share your practical skills and work samples. These details are optional.</p><div className="form-grid">{field('skills', 'Skills', 'React, SQL, communication', true)}{field('projects', 'Projects', 'What have you built?', true)}{field('internships', 'Internships & experience', 'Role, company, and what you did', true)}{field('certifications', 'Certifications', 'Name of certification', true)}{field('resume', 'Resume link or details', 'Paste a shareable link', true)}{field('github', 'GitHub profile', 'https://github.com/…', true)}{field('linkedin', 'LinkedIn profile', 'https://linkedin.com/in/…', true)}{field('portfolio', 'Portfolio URL', 'https://…', true)}</div></section>
+      <section className="form-section"><h2>Professional information</h2><p>Share your practical skills and work samples. These details are optional.</p><div className="form-grid">{field('skills', 'Skills', 'React, SQL, communication', true)}{field('projects', 'Projects', 'What have you built?', true)}{field('internships', 'Internships & experience', 'Role, company, and what you did', true)}{field('certifications', 'Certifications', 'Name of certification', true)}<div><label className="field-label">Resume link or details <span className="optional-label"> · Optional</span><input value={isPrivateResumeReference(form.resume) ? '' : form.resume || ''} placeholder="Paste a shareable URL" onChange={(event) => setForm({ ...form, resume: event.target.value })} /></label>{isPrivateResumeReference(form.resume) && <p className="field-hint">A private PDF is uploaded. Recruiters handling your applications can access it securely.</p>}</div><label className="field-label">Upload PDF resume<input type="file" accept=".pdf,application/pdf" onChange={uploadResume} disabled={resumeUploading || saving} /></label>{field('github', 'GitHub profile', 'https://github.com/…', true)}{field('linkedin', 'LinkedIn profile', 'https://linkedin.com/in/…', true)}{field('portfolio', 'Portfolio URL', 'https://…', true)}</div><p className="field-hint">PDF only, up to 5 MB. Uploaded resumes are private; demo mode can use a shareable link instead.</p></section>
+      {error && <p className="form-message error-message" role="alert">{error}</p>}
       {message && <p className="form-message success-message" role="status">{message}</p>}
       <div className="profile-form-actions">
-        <button className="button button-primary" type="submit">Save profile <CheckCircle2 size={16} /></button>
+        <button className="button button-primary" type="submit" disabled={saving || resumeUploading}>{saving ? 'Saving…' : 'Save profile'} <CheckCircle2 size={16} /></button>
         <button className="button button-secondary" type="button" onClick={() => setResumeOpen(true)}><FileText size={16} /> Preview resume</button>
       </div>
     </form>

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { demoAccounts, seedApplications, seedJobs } from '../data/seedData.js';
 import { hashPassword, readStorage, verifyPassword, writeStorage } from '../services/storageService.js';
+import { uploadCompanyLogo } from '../services/companyLogoService.js';
 import { isSupabaseConfigured, setSupabaseSessionPersistence, supabase } from '../services/supabaseClient.js';
 import { resetUserPreparationState } from '../services/preparationService.js';
 
@@ -608,7 +609,7 @@ export function AppProvider({ children }) {
     }
   }
 
-  async function completeGoogleOnboarding({ role, companyName = '', companyLogo = '' }) {
+  async function completeGoogleOnboarding({ role, companyName = '', companyLogo = '', companyLogoFile = null }) {
     if (!isSupabaseConfigured || !supabase) throw new Error('Google onboarding requires Supabase to be configured.');
     if (!user) throw new Error('Sign in with Google to finish setting up your account.');
     if (!['seeker', 'recruiter'].includes(role)) throw new Error('Choose a valid account type.');
@@ -620,9 +621,9 @@ export function AppProvider({ children }) {
       .from('profiles')
       .update({
         role,
-        onboarding_complete: true,
+        onboarding_complete: !(role === 'recruiter' && companyLogoFile),
         company_name: normalizedCompanyName,
-        company_logo: role === 'recruiter' ? companyLogo : '',
+        company_logo: role === 'recruiter' && !companyLogoFile ? companyLogo : '',
       })
       .eq('id', user.id)
       .select('*')
@@ -632,15 +633,28 @@ export function AppProvider({ children }) {
       throw new Error(`Unable to save your account setup: ${error.message}`);
     }
 
+    let completedProfile = data;
+    if (role === 'recruiter' && companyLogoFile) {
+      const uploadedLogo = await uploadCompanyLogo(companyLogoFile, user.id);
+      const { data: logoProfile, error: logoError } = await supabase
+        .from('profiles')
+        .update({ company_logo: uploadedLogo, onboarding_complete: true })
+        .eq('id', user.id)
+        .select('*')
+        .single();
+      if (logoError) throw new Error(`Company profile saved, but the logo URL could not be saved: ${logoError.message}`);
+      completedProfile = logoProfile;
+    }
+
     const updatedAccount = mapProfileRowToAccount({
       id: user.id,
       email: user.email,
       user_metadata: { name: user.name },
-    }, data);
+    }, completedProfile);
     return toPublicUser(activateSupabaseAccount(updatedAccount));
   }
 
-  async function register({ name, email, password, role, companyName = '', companyLogo = '' }) {
+  async function register({ name, email, password, role, companyName = '', companyLogo = '', companyLogoFile = null }) {
     const normalizedEmail = email.trim().toLowerCase();
     if (isSupabaseConfigured) {
       setSupabaseSessionPersistence(false);
@@ -652,7 +666,7 @@ export function AppProvider({ children }) {
             name: name.trim(),
             role,
             company_name: role === 'recruiter' ? companyName.trim() : '',
-            company_logo: role === 'recruiter' ? companyLogo : '',
+            company_logo: role === 'recruiter' && !companyLogoFile ? companyLogo : '',
           },
         },
       });
@@ -663,7 +677,22 @@ export function AppProvider({ children }) {
       if (!data.user || !data.session) {
         throw new Error('Account created, but no session was returned. Turn off email confirmation in Supabase for testing, then sign in again.');
       }
-      const account = await loadSupabaseAccount(data.user);
+      let profileRow;
+      if (role === 'recruiter' && companyLogoFile) {
+        const uploadedLogo = await uploadCompanyLogo(companyLogoFile, data.user.id);
+        const { data: updatedProfile, error: profileError } = await supabase
+          .from('profiles')
+          .update({ company_logo: uploadedLogo })
+          .eq('id', data.user.id)
+          .select('*')
+          .single();
+        if (profileError) throw new Error(`Account created, but the company logo URL could not be saved: ${profileError.message}`);
+        profileRow = updatedProfile;
+      } else {
+        const account = await loadSupabaseAccount(data.user);
+        return toPublicUser(activateSupabaseAccount(account));
+      }
+      const account = mapProfileRowToAccount(data.user, profileRow);
       return toPublicUser(activateSupabaseAccount(account));
     }
 

@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Award, BadgeCheck, BriefcaseBusiness, ExternalLink, FileText, Globe, GraduationCap, Mail, MapPin, Phone, Target, UserRound, X } from 'lucide-react';
+import { getResumeDownloadUrl } from '../../services/resumeService.js';
 import { formatDate, matchScore } from '../../utils/jobUtils.js';
 
 function safeExternalUrl(url) {
@@ -9,6 +10,10 @@ function safeExternalUrl(url) {
 }
 
 export default function CandidateProfileModal({ candidate, job, application, onClose }) {
+  const [resumeUrl, setResumeUrl] = useState('');
+  const [resumeError, setResumeError] = useState('');
+  const resumeReference = candidate?.profile?.resume || '';
+
   useEffect(() => {
     function handleKeyDown(event) {
       if (event.key === 'Escape') onClose();
@@ -16,6 +21,21 @@ export default function CandidateProfileModal({ candidate, job, application, onC
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    let active = true;
+    setResumeUrl('');
+    setResumeError('');
+    if (!resumeReference) return () => { active = false; };
+    getResumeDownloadUrl(resumeReference)
+      .then((url) => {
+        if (active) setResumeUrl(url);
+      })
+      .catch((error) => {
+        if (active) setResumeError(error.message || 'Unable to open the resume.');
+      });
+    return () => { active = false; };
+  }, [resumeReference]);
 
   if (!candidate) return null;
 
@@ -28,7 +48,7 @@ export default function CandidateProfileModal({ candidate, job, application, onC
   const score = job ? matchScore(job, profile) : null;
 
   const links = [
-    { label: 'Resume', url: safeExternalUrl(profile.resume), icon: FileText },
+    { label: 'Resume', url: safeExternalUrl(resumeUrl), icon: FileText },
     { label: 'GitHub', url: safeExternalUrl(profile.github), icon: Globe },
     { label: 'LinkedIn', url: safeExternalUrl(profile.linkedin), icon: Globe },
     { label: 'Portfolio', url: safeExternalUrl(profile.portfolio), icon: Globe },
@@ -157,16 +177,17 @@ export default function CandidateProfileModal({ candidate, job, application, onC
             </div>
           </section>
 
-          {links.length > 0 && (
+          {(links.length > 0 || resumeError) && (
             <section className="candidate-modal-section">
               <h3>Links &amp; Resume</h3>
-              <div className="candidate-external-links">
+              {links.length > 0 && <div className="candidate-external-links">
                 {links.map(({ label, url, icon: Icon }) => (
                   <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="button button-secondary button-small">
                     <Icon size={14} /> {label} <ExternalLink size={12} />
                   </a>
                 ))}
-              </div>
+              </div>}
+              {resumeError && <p className="form-message error-message" role="alert">{resumeError}</p>}
             </section>
           )}
         </div>

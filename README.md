@@ -1,38 +1,28 @@
 # HireHub — Skills-First Early-Career Job & Preparation Platform
 
-HireHub is a responsive React web application connecting college students and early-career job seekers with recruiters through skill-based discovery, eligibility checks, application tracking, and structured interview preparation.
+HireHub connects college students and early-career job seekers with recruiters through skill-based job discovery, eligibility checks, application tracking, and interview preparation.
 
-## Core Features
+**Live production app:** [https://hire-hub-2.vercel.app](https://hire-hub-2.vercel.app)
 
-### Public Discovery
-- **Landing & Job Board (`/`, `/jobs`, `/jobs/:jobId`)**: Searchable job listings across technical and non-technical roles with 8 filter dimensions, active removable filter chips, sorting (*Newest first*, *Best skill match*, *Deadline soonest*), and full role detail pages.
-- **Up Skill Overview (`/up-skill`)**: Guided learning philosophy connecting job skill requirements with practical milestones.
+## Features
 
-### Job Seeker Workspace (`/job-seeker/*`)
-- **Career Overview Dashboard**: Personalized skill-match recommendations, application summary cards, recently posted roles, skill gap suggestions, and upcoming interviews.
-- **Profile & Printable Resume Preview**: Full academic and project profile editor with completeness indicator and a formatted **Print / Save PDF** resume preview modal.
-- **Apply & Application Tracking**: Apply confirmation modal showing matched vs. missing skills and an optional cover note, visual status timeline, scheduled interview badges, and one-click application withdrawal.
-- **Up Skill & Interview Prep Hub**: Interactive per-job preparation workspace with skill gap analysis, practice flashcards with saved answers, progress checklists, and skill learning-path modals.
+- **Public discovery:** searchable job listings, filters, skill matching, and detailed role pages.
+- **Job seeker workspace:** profile editor, printable resume preview, private PDF resume upload, saved jobs, applications, and interview preparation.
+- **Recruiter workspace:** job management, public company-logo uploads, candidate review, application stages, interview scheduling, and private hiring notes.
+- **Google sign-in:** Supabase Auth OAuth flow with role onboarding and Google-verified account status.
+- **Access control:** PostgreSQL Row Level Security scopes profile, job, application, and Storage access by account and role.
+- **Demo mode:** browser-backed sample accounts and workspace data when Supabase environment variables are not configured.
 
-### Recruiter Workspace (`/recruiter/*`)
-- **Hiring Desk & Job Management**: Create, edit, pause, or publish roles with custom company branding and logo uploads.
-- **Candidate Pipeline**: Filter applications across all roles by stage (`Applied`, `Reviewing`, `Interview`, `Offer`, `Rejected`) or job title, inspect full applicant profiles & skill match scores in a modal, update stages, schedule interview date/times, and save private hiring notes.
+## Architecture
 
-### Experience & Polish
-- Dark and light themes (`ThemeContext`)
-- Role-based route guards (`403 · Access Unauthorized` and `404` views)
-- Global dashboard topbar search with `/` keyboard shortcut
-
----
-
-## Tech Stack
-- **Frontend:** React 18, Vite 6, React Router v7, Lucide React
-- **Authentication & persistence:** Supabase Auth and PostgreSQL with Row Level Security for profiles, jobs, applications, saved jobs, notifications, and Up Skill progress
-- **Local demo fallback:** Browser storage and Web Crypto (`PBKDF2` + `SHA-256`) when Supabase is not configured
-
----
+- **Frontend:** React 18, Vite 6, React Router v7, and Lucide React.
+- **Authentication:** Supabase Auth with email/password and Google OAuth.
+- **Database:** Supabase PostgreSQL stores profiles, jobs, applications, saved jobs, notifications, and preparation progress. RLS policies enforce user/recruiter access.
+- **Storage:** `company-logos` is a public-read bucket for validated PNG/JPG/WebP logos (up to 2 MB). `resumes` is private; PDF uploads are limited to 5 MB and readable by the owner and recruiters handling their applications. The app stores a private Storage reference in `profiles.resume_url` and creates short-lived signed links when a recruiter opens an applicant profile.
+- **Deployment/routing:** Vercel serves the Vite build from `dist`; [`vercel.json`](./vercel.json) rewrites SPA routes to `index.html`.
 
 ## Demo Accounts
+
 All seeded demo accounts use the password: **`HireHubDemo2026!`**
 
 | Role | Name | Email | Focus / Company |
@@ -44,34 +34,54 @@ All seeded demo accounts use the password: **`HireHubDemo2026!`**
 | Recruiter | Vikram Mehta | `vikram.mehta@demo.hirehub.in` | Cloudcraft Systems |
 | Recruiter | Sneha Kapoor | `sneha.kapoor@demo.hirehub.in` | Pixelwave Labs |
 
----
+With Supabase configured, demo-account sign-in uses Supabase Auth. Without Supabase configuration, demo activity stays in browser storage.
 
-## Getting Started Locally
+## Run Locally
 
-```bash
-npm install
+Prerequisites: Node.js 20+ and npm.
+
+```powershell
+npm ci
+Copy-Item .env.example .env
 npm run dev
 ```
 
-To use the live Supabase workspace locally, first run `supabase/schema.sql` in
-the Supabase SQL Editor (and optionally `supabase/seed.sql` for sample jobs).
-Then copy `.env.example` to `.env`, set
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to your project values, and
-restart Vite. Vite loads these variables from the project root; without both
-values, `isSupabaseConfigured` is false and the app uses its browser-backed demo
-fallback for authentication and workspace data.
+Set the following values in the root `.env` file to use the live Supabase project:
 
-### Build & Preview Production Bundle
+```dotenv
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your-supabase-publishable-or-anon-key
+```
+
+Restart Vite after changing environment values. `.env` and `.env.local` are ignored by Git. Use only the Supabase publishable/anon key in the browser; never expose a service-role key.
+
+To initialize a Supabase project, run [`supabase/schema.sql`](./supabase/schema.sql) in **Supabase Dashboard → SQL Editor**. It creates the application tables, RLS policies, Storage buckets, and Storage policies. Run [`supabase/seed.sql`](./supabase/seed.sql) optionally to add sample jobs.
+
+### Google OAuth setup
+
+1. Enable Google under **Supabase Dashboard → Authentication → Providers** and configure the Google OAuth client credentials.
+2. In Google Cloud, add the Supabase callback URL (`https://<project-ref>.supabase.co/auth/v1/callback`) to the OAuth client's authorized redirect URIs.
+3. In **Supabase Dashboard → Authentication → URL Configuration**, set the production Site URL to `https://hire-hub-2.vercel.app` and add these redirect URLs:
+   - `https://hire-hub-2.vercel.app/onboarding`
+   - `https://hire-hub-2.vercel.app/login`
+   - `http://localhost:5173/onboarding`
+   - `http://localhost:5173/login`
+
+Google sign-in returns to `/onboarding`; password-reset emails return to `/login`.
+
+Without both `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, the app uses local demo mode. Google sign-in and Supabase Storage uploads require Supabase configuration.
+
+## Build and Preview
+
 ```bash
 npm run build
 npm run preview
 ```
 
----
+## Deploy to Vercel
 
-## Deployment
-HireHub uses client-side routing (`BrowserRouter`). SPA fallback rewrites are included for both major static hosts:
-- **Vercel:** [vercel.json](./vercel.json)
-- **Netlify:** [public/_redirects](./public/_redirects)
-
-Build command: `npm run build` · Output directory: `dist`
+1. Import the GitHub repository into Vercel and set the project Root Directory to the repository root.
+2. Use **Build Command** `npm run build` and **Output Directory** `dist` (Vite).
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under Vercel **Environment Variables** for the environments you deploy (Production, Preview, and Development as needed).
+4. Confirm the production URL and local URLs are allow-listed in Supabase Auth URL Configuration as described above.
+5. Deploy. The root [`vercel.json`](./vercel.json) provides the SPA rewrite needed for direct navigation and refreshes on nested routes.

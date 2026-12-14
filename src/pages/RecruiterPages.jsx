@@ -7,6 +7,7 @@ import CompanyLogoField from '../components/common/CompanyLogoField.jsx';
 import ResetDemoCard from '../components/common/ResetDemoCard.jsx';
 import SelectField from '../components/common/SelectField.jsx';
 import { useApp } from '../context/AppContext.jsx';
+import { isSupabaseConfigured } from '../services/supabaseClient.js';
 import { formatDate, matchScore } from '../utils/jobUtils.js';
 
 function toLocalDateTimeInput(value) {
@@ -235,10 +236,12 @@ export function RecruiterSettings() {
         {message && <p className="form-message success-message" role="status">{message}</p>}
         <button type="submit" className="button button-primary">Save changes <CheckCircle2 size={16} /></button>
       </div>
-      <span className="tag tag-good">Local demo</span>
+      <span className="tag tag-good">{isSupabaseConfigured ? 'Supabase Storage' : 'Local demo'}</span>
     </form>
     <ResetDemoCard />
-    <div className="notice-box"><strong>Production readiness</strong><p>Company images are saved as small data URLs in this browser for the frontend demo. Do not use this local storage approach for production authentication or company assets.</p></div>
+    <div className="notice-box"><strong>{isSupabaseConfigured ? 'Company logo storage' : 'Production readiness'}</strong><p>{isSupabaseConfigured
+      ? 'Company logos are publicly readable from the company-logos bucket so they can appear on public job listings.'
+      : 'Company images are saved as small data URLs in this browser for the frontend demo. Configure Supabase Storage for production company assets.'}</p></div>
   </div>;
 }
 

@@ -408,3 +408,82 @@ drop policy if exists "Users can insert own profile" on public.profiles;
 create policy "Users can insert own profile"
   on public.profiles for insert
   with check (auth.uid() = id);
+
+-- Company logos are public assets; resumes remain private and owner/application scoped.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('company-logos', 'company-logos', true, 2097152, array['image/png', 'image/jpeg', 'image/webp']),
+  ('resumes', 'resumes', false, 5242880, array['application/pdf'])
+on conflict (id) do update
+set
+  name = excluded.name,
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Public can read company logos" on storage.objects;
+create policy "Public can read company logos"
+  on storage.objects for select
+  to anon, authenticated
+  using (bucket_id = 'company-logos');
+
+drop policy if exists "Recruiters upload own company logos" on storage.objects;
+create policy "Recruiters upload own company logos"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'company-logos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and public.is_recruiter(auth.uid())
+  );
+
+drop policy if exists "Recruiters delete own company logos" on storage.objects;
+create policy "Recruiters delete own company logos"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'company-logos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and public.is_recruiter(auth.uid())
+  );
+
+drop policy if exists "Users and job recruiters read resumes" on storage.objects;
+create policy "Users and job recruiters read resumes"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id = 'resumes'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or (
+        public.is_recruiter(auth.uid())
+        and exists (
+          select 1
+          from public.applications a
+          join public.jobs j on j.id = a.job_id
+          where a.user_id::text = (storage.foldername(name))[1]
+            and j.owner_id = auth.uid()
+        )
+      )
+    )
+  );
+
+drop policy if exists "Seekers upload own resumes" on storage.objects;
+create policy "Seekers upload own resumes"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'resumes'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and public.is_seeker()
+  );
+
+drop policy if exists "Seekers delete own resumes" on storage.objects;
+create policy "Seekers delete own resumes"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'resumes'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and public.is_seeker()
+  );
