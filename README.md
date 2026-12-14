@@ -27,8 +27,8 @@ HireHub is a responsive React web application connecting college students and ea
 
 ## Tech Stack
 - **Frontend:** React 18, Vite 6, React Router v7, Lucide React
-- **Current Demo Persistence:** Browser `localStorage` / `sessionStorage` with Web Crypto (`PBKDF2` + `SHA-256`) password hashing
-- **Upcoming Full-Stack Upgrade:** Supabase (PostgreSQL + Row Level Security + Google OAuth Verification + Storage)
+- **Authentication & persistence:** Supabase Auth and PostgreSQL with Row Level Security for profiles, jobs, applications, saved jobs, notifications, and Up Skill progress
+- **Local demo fallback:** Browser storage and Web Crypto (`PBKDF2` + `SHA-256`) when Supabase is not configured
 
 ---
 
@@ -52,6 +52,14 @@ All seeded demo accounts use the password: **`HireHubDemo2026!`**
 npm install
 npm run dev
 ```
+
+To use the live Supabase workspace locally, first run `supabase/schema.sql` in
+the Supabase SQL Editor (and optionally `supabase/seed.sql` for sample jobs).
+Then copy `.env.example` to `.env`, set
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to your project values, and
+restart Vite. Vite loads these variables from the project root; without both
+values, `isSupabaseConfigured` is false and the app uses its browser-backed demo
+fallback for authentication and workspace data.
 
 ### Build & Preview Production Bundle
 ```bash

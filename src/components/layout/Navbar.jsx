@@ -5,11 +5,21 @@ import { useApp } from '../../context/AppContext.jsx';
 import ThemeToggle from '../common/ThemeToggle.jsx';
 
 export default function Navbar() {
-  const { user, logout } = useApp();
+  const { user, logout, setNotice } = useApp();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const home = user ? (user.role === 'recruiter' ? '/recruiter/dashboard' : '/job-seeker/dashboard') : '/';
   const closeMenu = () => setMenuOpen(false);
+
+  async function handleLogout() {
+    try {
+      await logout();
+      navigate('/');
+    } catch (error) {
+      setNotice(error.message || 'Unable to sign out.');
+    }
+  }
+
   return (
     <header className="site-header">
       <div className="nav-inner">
@@ -32,7 +42,7 @@ export default function Navbar() {
         <div className="nav-actions"><ThemeToggle />
           {user ? <>
             <Link className="nav-dashboard" to={home} onClick={closeMenu}><UserRound size={16} /> {user.name.split(' ')[0]}</Link>
-            <button className="button button-quiet" type="button" onClick={() => { closeMenu(); logout(); navigate('/'); }}><LogOut size={15} /> Log out</button>
+            <button className="button button-quiet" type="button" onClick={() => { closeMenu(); void handleLogout(); }}><LogOut size={15} /> Log out</button>
           </> : <>
             <Link className="nav-login" to="/login" onClick={closeMenu}>Log in</Link>
             <Link className="button button-primary button-small" to="/register" onClick={closeMenu}>Get started</Link>

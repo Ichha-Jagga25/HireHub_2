@@ -230,6 +230,20 @@ as $$
   );
 $$;
 
+create or replace function public.is_seeker()
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1 from public.profiles p where p.id = auth.uid() and p.role = 'seeker'
+  );
+$$;
+revoke all on function public.is_seeker() from public;
+grant execute on function public.is_seeker() to authenticated;
+
 -- Profiles Policies
 drop policy if exists "Users can view own profile" on public.profiles;
 create policy "Users can view own profile"
@@ -304,9 +318,7 @@ create policy "Seekers can apply to published jobs"
   on public.applications for insert
   with check (
     auth.uid() = user_id
-    and exists (
-      select 1 from public.profiles p where p.id = auth.uid() and p.role = 'seeker'
-    )
+    and public.is_seeker()
     and exists (
       select 1 from public.jobs j where j.id = applications.job_id and j.status = 'published' and j.visibility = 'public'
     )
@@ -350,3 +362,49 @@ create policy "Users manage own notification reads"
   on public.notification_reads for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- Recruiters read applications and private notes through an owner-scoped RPC.
+drop view if exists public.recruiter_applications;
+
+create or replace function public.get_recruiter_applications()
+returns setof public.applications
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select a.*
+  from public.applications a
+  join public.jobs j on j.id = a.job_id
+  where j.owner_id = auth.uid();
+$$;
+
+revoke all on function public.get_recruiter_applications() from public, anon;
+grant execute on function public.get_recruiter_applications() to authenticated;
+
+grant usage on schema public to anon, authenticated;
+
+grant select on public.jobs to anon;
+
+grant select, insert, update, delete on
+  public.profiles,
+  public.jobs,
+  public.saved_jobs,
+  public.prep_progress,
+  public.notification_reads
+to authenticated;
+
+revoke all on public.applications from anon;
+revoke select on public.applications from authenticated;
+grant select (
+  id, job_id, user_id, status, applied_at, interview_at, cover_note, created_at, updated_at
+) on public.applications to authenticated;
+revoke insert on public.applications from authenticated;
+revoke insert (recruiter_note) on public.applications from authenticated;
+grant insert (id, job_id, user_id, cover_note) on public.applications to authenticated;
+grant update, delete on public.applications to authenticated;
+
+drop policy if exists "Users can insert own profile" on public.profiles;
+create policy "Users can insert own profile"
+  on public.profiles for insert
+  with check (auth.uid() = id);

@@ -7,13 +7,14 @@ import ResetDemoCard from '../components/common/ResetDemoCard.jsx';
 import PrepareForJob from '../components/upskill/PrepareForJob.jsx';
 import SkillLearningPathModal from '../components/upskill/SkillLearningPathModal.jsx';
 import SkillRelatedJobsModal from '../components/upskill/SkillRelatedJobsModal.jsx';
-import { loadUserPreparationState, saveUserPreparationState, getSkillLearningPath } from '../services/preparationService.js';
+import { fetchUserPreparationState, loadUserPreparationState, saveUserPreparationState, getSkillLearningPath } from '../services/preparationService.js';
+import { isSupabaseConfigured } from '../services/supabaseClient.js';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { formatDate, getEligibility, matchScore, profileCompletion } from '../utils/jobUtils.js';
 
 export function SeekerDashboard() {
-  const { user, profile, jobs, applications, savedJobIds, toggleSavedJob } = useApp();
+  const { user, profile, jobs, applications, savedJobIds, toggleSavedJob, setNotice } = useApp();
   const myApplications = applications.filter((application) => application.userId === user.id)
     .sort((a, b) => b.appliedAt.localeCompare(a.appliedAt));
   const recommended = jobs.filter((job) => getEligibility(job, profile).eligible)
@@ -48,7 +49,7 @@ export function SeekerDashboard() {
         <div className="panel-heading"><div><span className="panel-kicker">MATCHED TO YOUR PROFILE</span><h2>Recommended jobs</h2></div><Link to="/job-seeker/jobs">View all <ArrowRight size={14} /></Link></div>
         {recommended.length ? <div className="recommended-list">{recommended.map(({ job, score }) => <article className="recommended-job" key={job.id}>
           <CompanyLogo companyName={job.company} logo={job.companyLogo} size={38} className="recommended-job-mark" /><div className="recommended-job-copy"><Link to={`/jobs/${job.id}`}><h3>{job.title}</h3></Link><p>{job.company} <span>·</span> {job.location}</p><div className="recommended-job-meta"><span>{job.type}</span><span>{job.salary}</span></div><div className="skill-row">{job.skills.slice(0, 3).map((skill) => <span key={skill}>{skill}</span>)}</div></div>
-          <div className="recommended-job-actions">{score !== null && <span className="match-score"><Target size={13} /> {score}% match</span>}<button className={`recommended-save ${savedJobIds.includes(job.id) ? 'saved' : ''}`} type="button" aria-label={savedJobIds.includes(job.id) ? `Remove ${job.title} from saved jobs` : `Save ${job.title}`} onClick={() => toggleSavedJob(job.id)}><Bookmark size={13} /> {savedJobIds.includes(job.id) ? 'Saved' : 'Save'}</button><Link to={`/jobs/${job.id}`} className="recommended-details">Details <ArrowRight size={13} /></Link></div>
+          <div className="recommended-job-actions">{score !== null && <span className="match-score"><Target size={13} /> {score}% match</span>}<button className={`recommended-save ${savedJobIds.includes(job.id) ? 'saved' : ''}`} type="button" aria-label={savedJobIds.includes(job.id) ? `Remove ${job.title} from saved jobs` : `Save ${job.title}`} onClick={() => { void toggleSavedJob(job.id).catch((error) => setNotice(error.message)); }}><Bookmark size={13} /> {savedJobIds.includes(job.id) ? 'Saved' : 'Save'}</button><Link to={`/jobs/${job.id}`} className="recommended-details">Details <ArrowRight size={13} /></Link></div>
         </article>)}</div> : <Empty text="Add skills to your profile to get relevant recommendations." link="/job-seeker/profile" label="Complete profile" />}
       </section>
       <section className="dashboard-panel recent-applications-panel">
@@ -94,11 +95,11 @@ export function SeekerProfile() {
   const parsedSkills = form.skills.split(',').map((skill) => skill.trim()).filter(Boolean);
   const completion = profileCompletion({ ...form, skills: parsedSkills }, user.name);
   const field = (name, label, placeholder = '', optional = false) => <label className="field-label">{label}{optional && <span className="optional-label"> · Optional</span>}<input value={form[name] || ''} placeholder={placeholder} onChange={(event) => setForm({ ...form, [name]: event.target.value })} /></label>;
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     try {
       if (!form.name.trim() || !form.email.trim()) throw new Error('Name and email are required.');
-      updateProfile({ ...form, skills: parsedSkills });
+      await updateProfile({ ...form, skills: parsedSkills });
       setMessage('Your profile has been saved.');
     } catch (error) { setMessage(error.message); }
   }
@@ -181,18 +182,21 @@ export function MyApplications() {
   const { user, jobs, applications, withdrawApplication } = useApp();
   const [confirmingId, setConfirmingId] = useState(null);
   const [notice, setNotice] = useState('');
+  const [noticeIsError, setNoticeIsError] = useState(false);
   const mine = applications.filter((application) => application.userId === user.id).sort((a, b) => b.appliedAt.localeCompare(a.appliedAt));
   const labels = { applied: 'Application submitted', reviewing: 'Under review', interview: 'Interview', offer: 'Offer', rejected: 'Not moving forward' };
-  const handleWithdraw = (applicationId, jobTitle) => {
+  const handleWithdraw = async (applicationId, jobTitle) => {
     try {
-      withdrawApplication(applicationId);
+      await withdrawApplication(applicationId);
       setConfirmingId(null);
+      setNoticeIsError(false);
       setNotice(`Withdrew your application for ${jobTitle}.`);
     } catch (error) {
-      setNotice(error.message);
+      setNoticeIsError(true);
+      setNotice(error.message || 'Unable to withdraw your application.');
     }
   };
-  return <div><PageHeading eyebrow="YOUR PROGRESS" title="My applications" subtitle="See the latest status for every role you've applied to." />{notice && <p className="form-message success-message" role="status">{notice}</p>}{mine.length ? <div className="application-list">{mine.map((application) => {
+  return <div><PageHeading eyebrow="YOUR PROGRESS" title="My applications" subtitle="See the latest status for every role you've applied to." />{notice && <p className={`form-message ${noticeIsError ? 'error-message' : 'success-message'}`} role={noticeIsError ? 'alert' : 'status'}>{notice}</p>}{mine.length ? <div className="application-list">{mine.map((application) => {
     const job = jobs.find((item) => item.id === application.jobId);
     if (!job) return null;
     const canWithdraw = ['applied', 'reviewing', 'interview'].includes(application.status);
@@ -203,12 +207,28 @@ export function MyApplications() {
 export function UpSkill() {
   const { jobs, profile, user } = useApp();
   const [prepState, setPrepState] = useState(() => loadUserPreparationState(user?.id));
+  const [prepError, setPrepError] = useState('');
+  const [loadedForUser, setLoadedForUser] = useState(isSupabaseConfigured ? null : user?.id);
   const [activeLearningSkill, setActiveLearningSkill] = useState(null);
   const [activeJobsSkill, setActiveJobsSkill] = useState(null);
 
-  // Keep state synced if user changes
   useEffect(() => {
-    setPrepState(loadUserPreparationState(user?.id));
+    let active = true;
+    if (!isSupabaseConfigured) {
+      setPrepState(loadUserPreparationState(user?.id));
+      setLoadedForUser(user?.id);
+      return undefined;
+    }
+    setLoadedForUser(null);
+    if (!user?.id) return undefined;
+    fetchUserPreparationState(user.id).then((state) => {
+      if (!active) return;
+      setPrepState(state);
+      setLoadedForUser(user.id);
+    }).catch((error) => {
+      if (active) setPrepError(error.message || 'Unable to load Up Skill progress.');
+    });
+    return () => { active = false; };
   }, [user?.id]);
 
   const handleStatusChange = (skill, statusUpdate) => {
@@ -220,7 +240,10 @@ export function UpSkill() {
       },
     };
     setPrepState(updated);
-    saveUserPreparationState(user?.id, updated);
+    if (loadedForUser !== user?.id) return;
+    saveUserPreparationState(user?.id, updated, ['skillStatus'])
+      .then(() => setPrepError(''))
+      .catch((error) => setPrepError(error.message || 'Unable to save Up Skill progress.'));
   };
 
   const suggestions = useMemo(() => {
@@ -268,6 +291,7 @@ export function UpSkill() {
 
       {/* Expandable 'Prepare for This Job' Section */}
       <PrepareForJob jobs={jobs} user={user} profile={profile} />
+      {prepError && <p className="form-message error-message" role="alert">{prepError}</p>}
 
       {/* In-Demand Recommended Skills Section */}
       <section className="in-demand-skills-section" aria-labelledby="in-demand-skills-heading">
@@ -392,9 +416,16 @@ export function SeekerNotifications() {
 }
 
 export function SeekerSettings() {
-  const { user, logout } = useApp();
+  const { user, logout, setNotice } = useApp();
   const { theme, toggleTheme } = useTheme();
-  return <div><PageHeading eyebrow="PREFERENCES" title="Settings" subtitle="Manage your local demo account and display preferences." /><section className="settings-card"><div><h2>Appearance</h2><p>Choose a comfortable theme for your workspace.</p></div><button type="button" className="button button-secondary" onClick={toggleTheme}>Switch to {theme === 'dark' ? 'light' : 'dark'} mode</button></section><section className="settings-card"><div><h2>Account</h2><p>{user.name} · {user.email}</p><p>Demo account data is stored locally in this browser.</p></div><button className="button button-quiet" type="button" onClick={logout}>Sign out</button></section><ResetDemoCard /><div className="notice-box"><strong>Demo security reminder</strong><p>Local browser storage is not production-grade authentication. Do not use real credentials or sensitive personal information.</p></div></div>;
+  async function handleLogout() {
+    try {
+      await logout();
+    } catch (error) {
+      setNotice(error.message || 'Unable to sign out.');
+    }
+  }
+  return <div><PageHeading eyebrow="PREFERENCES" title="Settings" subtitle="Manage your account and display preferences." /><section className="settings-card"><div><h2>Appearance</h2><p>Choose a comfortable theme for your workspace.</p></div><button type="button" className="button button-secondary" onClick={toggleTheme}>Switch to {theme === 'dark' ? 'light' : 'dark'} mode</button></section><section className="settings-card"><div><h2>Account</h2><p>{user.name} · {user.email}</p><p>{isSupabaseConfigured ? 'Authentication and workspace data are stored in Supabase. Your appearance preference is saved in this browser.' : 'Demo account data is stored locally in this browser.'}</p></div><button className="button button-quiet" type="button" onClick={() => { void handleLogout(); }}>Sign out</button></section><ResetDemoCard /><div className="notice-box"><strong>{isSupabaseConfigured ? 'Your data and privacy' : 'Demo security reminder'}</strong><p>{isSupabaseConfigured ? 'Recruiter notes are visible only in the recruiter application workflow; your profile and application details follow your account permissions.' : 'Local browser storage is not production-grade authentication. Do not use real credentials or sensitive personal information.'}</p></div></div>;
 }
 
 function PageHeading({ eyebrow, title, subtitle }) {

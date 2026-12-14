@@ -167,6 +167,8 @@ export function JobDetailsPage() {
   const [sharing, setSharing] = useState(false);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
   const [coverNote, setCoverNote] = useState('');
+  const [applicationError, setApplicationError] = useState('');
+  const [submittingApplication, setSubmittingApplication] = useState(false);
   const navigate = useNavigate();
   const job = jobs.find((item) => item.id === jobId);
   useEffect(() => {
@@ -194,16 +196,19 @@ export function JobDetailsPage() {
       if (error.name !== 'AbortError') setMessage('Sharing was not available. You can copy the page URL from your browser.');
     }
   };
-  const submitApplication = (event) => {
+  const submitApplication = async (event) => {
     event.preventDefault();
+    setSubmittingApplication(true);
+    setApplicationError('');
     try {
-      applyToJob(job, coverNote);
+      await applyToJob(job, coverNote);
       setApplyModalOpen(false);
       setCoverNote('');
       setMessage('Application submitted. Track it from My applications.');
     } catch (error) {
-      setMessage(error.message);
-      setApplyModalOpen(false);
+      setApplicationError(error.message || 'Unable to submit your application. Please try again.');
+    } finally {
+      setSubmittingApplication(false);
     }
   };
   return <div className="job-detail-page page-container">
@@ -238,11 +243,11 @@ export function JobDetailsPage() {
     </article><aside className="apply-panel"><div className="apply-panel-label">APPLICATION</div><h2>Take the next step.</h2><p>Review the details and apply when you're ready.</p>
       {score !== null && <div className="detail-match"><span>Skills match</span><strong>{score}%</strong></div>}
       {user?.role === 'seeker' ? <div className={`eligibility-note ${eligibility.eligible ? 'eligible' : 'not-eligible'}`}><strong>{eligibility.eligible ? 'You can apply' : 'Review eligibility'}</strong><p>{eligibility.reason}</p></div> : <div className="eligibility-note"><p>Sign in as a job seeker to check eligibility and apply.</p></div>}
-      {user?.role === 'seeker' ? <button className="button button-primary button-full" type="button" disabled={!eligibility.eligible || alreadyApplied} onClick={() => setApplyModalOpen(true)}>{alreadyApplied ? 'Application submitted' : 'Apply now'} <ArrowRight size={16} /></button> : <button className="button button-primary button-full" type="button" onClick={() => navigate(`/login?next=${encodeURIComponent(window.location.pathname)}`)}>Log in to apply <ArrowRight size={16} /></button>}
-      <button className="button button-secondary button-full" type="button" onClick={() => { if (!user) navigate('/login'); else if (user.role === 'seeker') toggleSavedJob(job.id); else setMessage('Saving jobs is available for job-seeker accounts.'); }}>{savedJobIds.includes(job.id) ? 'Saved to your list' : 'Save this job'}</button>
+      {user?.role === 'seeker' ? <button className="button button-primary button-full" type="button" disabled={!eligibility.eligible || alreadyApplied} onClick={() => { setApplicationError(''); setApplyModalOpen(true); }}>{alreadyApplied ? 'Application submitted' : 'Apply now'} <ArrowRight size={16} /></button> : <button className="button button-primary button-full" type="button" onClick={() => navigate(`/login?next=${encodeURIComponent(window.location.pathname)}`)}>Log in to apply <ArrowRight size={16} /></button>}
+      <button className="button button-secondary button-full" type="button" onClick={async () => { if (!user) navigate('/login'); else if (user.role === 'seeker') { try { await toggleSavedJob(job.id); } catch (error) { setMessage(error.message || 'Unable to update saved jobs.'); } } else setMessage('Saving jobs is available for job-seeker accounts.'); }}>{savedJobIds.includes(job.id) ? 'Saved to your list' : 'Save this job'}</button>
       <button className="button button-quiet button-full" type="button" disabled={sharing} onClick={async () => { setSharing(true); await share(); setSharing(false); }}><Share2 size={15} /> Share job</button>
       {message && <p className="form-message success-message">{message}</p>}
-      <div className="privacy-note">Your application details are only used in this local HireHub demo.</div>
+      <div className="privacy-note">Your application details are shared only with the recruiter for this role.</div>
     </aside></div>
     {applyModalOpen && (
       <div className="prep-modal-overlay" onClick={() => setApplyModalOpen(false)} role="dialog" aria-modal="true" aria-labelledby="apply-modal-title">
@@ -281,9 +286,10 @@ export function JobDetailsPage() {
                   placeholder="Briefly highlight a project, internship, or why you are excited about this role..."
                 />
               </label>
+              {applicationError && <p className="form-message error-message" role="alert">{applicationError}</p>}
               <div className="apply-modal-actions">
                 <button type="button" className="button button-secondary" onClick={() => setApplyModalOpen(false)}>Cancel</button>
-                <button type="submit" className="button button-primary">Submit application <ArrowRight size={15} /></button>
+                <button type="submit" className="button button-primary" disabled={submittingApplication}>{submittingApplication ? 'Submitting…' : 'Submit application'} <ArrowRight size={15} /></button>
               </div>
             </form>
           </div>

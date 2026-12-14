@@ -1,11 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import DashboardLayout from '../components/layout/DashboardLayout.jsx';
 import PublicLayout from '../components/layout/PublicLayout.jsx';
-import { LoginPage, RegisterPage } from '../pages/AuthPages.jsx';
+import { GoogleOnboardingPage, LoginPage, RegisterPage } from '../pages/AuthPages.jsx';
 import { CreateJob, EditJob, ManageApplications, ManageJobs, RecruiterApplications, RecruiterDashboard, RecruiterNotifications, RecruiterSettings } from '../pages/RecruiterPages.jsx';
 import { MyApplications, SavedJobs, SeekerDashboard, SeekerNotifications, SeekerProfile, SeekerSettings, UpSkill } from '../pages/SeekerPages.jsx';
 import { HomePage, JobDetailsPage, JobsPage, NotFoundPage, UnauthorizedPage, UpSkillLandingPage } from '../pages/PublicPages.jsx';
-import { ProtectedRoute, PublicRoute } from './RouteGuards.jsx';
+import { OnboardingRoute, ProtectedRoute, PublicRoute } from './RouteGuards.jsx';
 
 function Guarded({ role, children }) {
   return <ProtectedRoute role={role}>{children}</ProtectedRoute>;
@@ -23,6 +23,7 @@ export default function AppRoutes() {
     </Route>
     <Route path="login" element={<PublicRoute><LoginPage /></PublicRoute>} />
     <Route path="register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+    <Route path="onboarding" element={<OnboardingRoute><GoogleOnboardingPage /></OnboardingRoute>} />
     <Route path="job-seeker" element={<Guarded role="seeker"><DashboardLayout role="seeker" /></Guarded>}>
       <Route index element={<Navigate to="dashboard" replace />} />
       <Route path="dashboard" element={<SeekerDashboard />} />

@@ -10,9 +10,29 @@
  */
 
 import { readStorage, writeStorage } from './storageService.js';
+import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 // Storage key prefix for user preparation data
 const PREP_STORAGE_KEY_PREFIX = 'hirehub_preparation_';
+const DEFAULT_PREPARATION_STATE = {
+  selectedJobId: null,
+  activeTab: 'overview',
+  jobs: {},
+  skillStatus: {},
+};
+const preparationCache = new Map();
+const pendingSaves = new Map();
+const inFlightSaves = new Map();
+const resettingUsers = new Set();
+
+function normalizePreparationState(state = {}) {
+  return {
+    selectedJobId: state.selectedJobId || null,
+    activeTab: state.activeTab || 'overview',
+    jobs: state.jobs || {},
+    skillStatus: state.skillStatus || {},
+  };
+}
 
 /**
  * Storage Helpers
@@ -22,22 +42,119 @@ export function getUserPreparationKey(userId) {
 }
 
 export function loadUserPreparationState(userId) {
+  if (isSupabaseConfigured) {
+    return preparationCache.get(userId) || { ...DEFAULT_PREPARATION_STATE };
+  }
   const key = getUserPreparationKey(userId);
-  const fallback = {
-    selectedJobId: null,
-    activeTab: 'overview',
-    jobs: {},
-    skillStatus: {}, // { [skillName]: { status: 'Not Started' | 'In Progress' | 'Completed', progress: number } }
-  };
-  return readStorage(key, fallback);
+  return normalizePreparationState(readStorage(key, DEFAULT_PREPARATION_STATE));
 }
 
-export function saveUserPreparationState(userId, state) {
+export async function fetchUserPreparationState(userId) {
+  if (!userId || !isSupabaseConfigured) return loadUserPreparationState(userId);
+  const { data, error } = await supabase.from('prep_progress')
+    .select('selected_job_id,active_tab,jobs_state,skill_status')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to load Up Skill progress: ${error.message}`);
+  const state = normalizePreparationState(data ? {
+    selectedJobId: data.selected_job_id,
+    activeTab: data.active_tab,
+    jobs: data.jobs_state,
+    skillStatus: data.skill_status,
+  } : {});
+  if (!preparationCache.has(userId)) preparationCache.set(userId, state);
+  return preparationCache.get(userId);
+}
+
+export function saveUserPreparationState(userId, state, changedKeys = ['selectedJobId', 'activeTab', 'jobs', 'skillStatus']) {
   const key = getUserPreparationKey(userId);
+  const normalizedState = normalizePreparationState(state);
+  if (!isSupabaseConfigured) {
+    try {
+      writeStorage(key, normalizedState);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+  if (!userId) return Promise.reject(new Error('Sign in to save Up Skill progress.'));
+  if (resettingUsers.has(userId)) return Promise.reject(new Error('Up Skill progress is being reset. Try again in a moment.'));
+
+  const currentState = preparationCache.get(userId) || { ...DEFAULT_PREPARATION_STATE };
+  const nextState = { ...currentState };
+  changedKeys.forEach((field) => {
+    if (Object.hasOwn(normalizedState, field)) nextState[field] = normalizedState[field];
+  });
+  preparationCache.set(userId, nextState);
+
+  return new Promise((resolve, reject) => {
+    let pending = pendingSaves.get(userId);
+    if (!pending) {
+      pending = { timer: null, waiters: [] };
+      pendingSaves.set(userId, pending);
+    }
+    pending.waiters.push({ resolve, reject });
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(async () => {
+      pendingSaves.delete(userId);
+      const waiters = pending.waiters.splice(0);
+      try {
+        const previousSave = inFlightSaves.get(userId);
+        if (previousSave) {
+          await previousSave;
+          if (inFlightSaves.get(userId) === previousSave) inFlightSaves.delete(userId);
+        }
+        if (resettingUsers.has(userId)) throw new Error('Up Skill progress is being reset.');
+        const latestState = preparationCache.get(userId) || DEFAULT_PREPARATION_STATE;
+        const request = supabase.from('prep_progress').upsert({
+          user_id: userId,
+          selected_job_id: latestState.selectedJobId,
+          active_tab: latestState.activeTab,
+          jobs_state: latestState.jobs,
+          skill_status: latestState.skillStatus,
+        }, { onConflict: 'user_id' });
+        inFlightSaves.set(userId, request);
+        const { error } = await request;
+        if (inFlightSaves.get(userId) === request) inFlightSaves.delete(userId);
+        if (error) throw new Error(`Unable to save Up Skill progress: ${error.message}`);
+        waiters.forEach(({ resolve }) => resolve());
+      } catch (error) {
+        inFlightSaves.delete(userId);
+        console.error('Failed to save Up Skill progress.', error);
+        waiters.forEach(({ reject }) => reject(error));
+      }
+    }, 500);
+  });
+}
+
+export async function resetUserPreparationState(userId) {
+  if (!userId) throw new Error('Sign in to reset Up Skill progress.');
+  resettingUsers.add(userId);
+  const pending = pendingSaves.get(userId);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingSaves.delete(userId);
+    pending.waiters.forEach(({ resolve }) => resolve());
+  }
   try {
-    writeStorage(key, state);
-  } catch (error) {
-    console.error('Failed to save user preparation state:', error);
+    const inFlight = inFlightSaves.get(userId);
+    if (inFlight) {
+      try {
+        await inFlight;
+      } catch (error) {
+        console.error('An Up Skill save failed while reset was starting.', error);
+      }
+      inFlightSaves.delete(userId);
+    }
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.from('prep_progress').delete().eq('user_id', userId);
+      if (error) throw new Error(`Unable to reset your Up Skill progress: ${error.message}`);
+    } else {
+      localStorage.removeItem(getUserPreparationKey(userId));
+    }
+    preparationCache.set(userId, { ...DEFAULT_PREPARATION_STATE });
+  } finally {
+    resettingUsers.delete(userId);
   }
 }
 

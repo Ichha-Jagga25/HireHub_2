@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Award, BriefcaseBusiness, ExternalLink, FileText, Globe, GraduationCap, Mail, MapPin, Phone, Target, UserRound, X } from 'lucide-react';
+import { Award, BadgeCheck, BriefcaseBusiness, ExternalLink, FileText, Globe, GraduationCap, Mail, MapPin, Phone, Target, UserRound, X } from 'lucide-react';
 import { formatDate, matchScore } from '../../utils/jobUtils.js';
 
 function safeExternalUrl(url) {
@@ -42,7 +42,7 @@ export default function CandidateProfileModal({ candidate, job, application, onC
             <span className="candidate-avatar candidate-avatar-lg">{candidate.name.slice(0, 1).toUpperCase()}</span>
             <div>
               <div className="eyebrow"><UserRound size={13} /> CANDIDATE PROFILE</div>
-              <h2 id="candidate-profile-title">{candidate.name}</h2>
+              <h2 id="candidate-profile-title">{candidate.name}{profile.googleVerified === true && <span className="google-verified-badge"><BadgeCheck size={13} />Google Verified</span>}</h2>
               <p className="prep-modal-subtitle">
                 {job ? `Applicant for ${job.title} · ` : ''}
                 Applied {application ? formatDate(application.appliedAt) : 'recently'}

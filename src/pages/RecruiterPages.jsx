@@ -9,6 +9,13 @@ import SelectField from '../components/common/SelectField.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { formatDate, matchScore } from '../utils/jobUtils.js';
 
+function toLocalDateTimeInput(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 export function RecruiterDashboard() {
   const { recruiterJobs, recruiterApplications } = useApp();
   const publishedJobs = recruiterJobs.filter((job) => job.status === 'published');
@@ -37,7 +44,7 @@ export function ManageJobs() {
   return <div><PageHeading eyebrow="YOUR OPENINGS" title="Manage jobs" subtitle="Review published roles and keep candidate activity moving." /><div className="toolbar"><span>{visibleJobs.length} {visibleJobs.length === 1 ? 'role' : 'roles'}{query ? ` matching “${searchParams.get('q')}”` : ' in your workspace'}</span><Link className="button button-primary" to="/recruiter/jobs/create"><Plus size={16} /> Post a job</Link></div>
     <div className="manage-job-list">{visibleJobs.map((job) => {
       const count = recruiterApplications.filter((application) => application.jobId === job.id).length;
-      return <article className="manage-job-card" key={job.id}><div className="manage-job-main"><CompanyLogo companyName={job.company} logo={job.companyLogo} className="company-mark" /><div><h2>{job.title}</h2><p>{job.company} · {job.location} · {job.mode}</p><div className="tag-row"><span className={`status-badge ${job.status === 'published' ? 'status-offer' : 'status-applied'}`}>{job.status}</span><span className="muted-small">Posted {formatDate(job.postedAt)}</span></div></div></div><div className="manage-job-actions"><span className="candidate-count"><UsersRound size={15} /> {count} candidates</span><Link className="button button-secondary button-small" to={`/recruiter/jobs/${job.id}/applications`}>View candidates</Link><button className="button button-quiet button-small" type="button" onClick={() => navigate(`/recruiter/jobs/${job.id}/edit`)}>Edit</button><button className="button button-quiet button-small" type="button" onClick={() => { try { updateJob(job.id, { status: job.status === 'published' ? 'paused' : 'published' }); setError(''); setMessage(`${job.title} is now ${job.status === 'published' ? 'paused' : 'published'}.`); } catch (reason) { setError(reason.message || 'Unable to update this role.'); } }}>{job.status === 'published' ? 'Pause' : 'Publish'}</button></div></article>;
+      return <article className="manage-job-card" key={job.id}><div className="manage-job-main"><CompanyLogo companyName={job.company} logo={job.companyLogo} className="company-mark" /><div><h2>{job.title}</h2><p>{job.company} · {job.location} · {job.mode}</p><div className="tag-row"><span className={`status-badge ${job.status === 'published' ? 'status-offer' : 'status-applied'}`}>{job.status}</span><span className="muted-small">Posted {formatDate(job.postedAt)}</span></div></div></div><div className="manage-job-actions"><span className="candidate-count"><UsersRound size={15} /> {count} candidates</span><Link className="button button-secondary button-small" to={`/recruiter/jobs/${job.id}/applications`}>View candidates</Link><button className="button button-quiet button-small" type="button" onClick={() => navigate(`/recruiter/jobs/${job.id}/edit`)}>Edit</button><button className="button button-quiet button-small" type="button" onClick={async () => { try { await updateJob(job.id, { status: job.status === 'published' ? 'paused' : 'published' }); setError(''); setMessage(`${job.title} is now ${job.status === 'published' ? 'paused' : 'published'}.`); } catch (reason) { setError(reason.message || 'Unable to update this role.'); } }}>{job.status === 'published' ? 'Pause' : 'Publish'}</button></div></article>;
     })}</div>{visibleJobs.length === 0 && <div className="empty-state"><h3>No roles found</h3><p>Try searching by a different role, company, or skill.</p><Link className="button button-secondary" to="/recruiter/jobs">Clear search</Link></div>}{error && <p className="form-message error-message" role="alert">{error}</p>}{message && <p className="form-message success-message">{message}</p>}
   </div>;
 }
@@ -72,7 +79,7 @@ function JobEditor({ mode }) {
   const textField = (key, label, placeholder = '', required = true) => <label className="field-label">{label}<input required={required} value={form[key] || ''} placeholder={placeholder} onChange={(event) => set(key, event.target.value)} /></label>;
   const selectField = (key, label, values, onChange = (value) => set(key, value)) => <label className="field-label">{label}<SelectField label={label} value={form[key]} options={values.map((option) => ({ value: option, label: option }))} onChange={onChange} /></label>;
   const listField = (key, label, placeholder) => <label className="field-label">{label}<textarea required value={form[key] || ''} placeholder={placeholder} rows="3" onChange={(event) => set(key, event.target.value)} /><span className="field-hint">Enter one item per line.</span></label>;
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     setBusy(true);
     setError('');
@@ -87,8 +94,8 @@ function JobEditor({ mode }) {
     };
     delete payload.companyLogo;
     try {
-      if (mode === 'create') createJob(payload);
-      else updateJob(jobId, payload);
+      if (mode === 'create') await createJob(payload);
+      else await updateJob(jobId, payload);
       navigate('/recruiter/jobs', { replace: true });
     } catch (reason) {
       setError(reason.message || 'Unable to save this role.');
@@ -120,10 +127,10 @@ export function ManageApplications() {
     {candidates.length ? <div className="candidate-list pipeline-list">{candidates.map((application) => {
       const candidate = candidateAccounts.find((account) => account.id === application.userId);
       if (!candidate) return null;
-      const currentNote = notes[application.id] ?? application.note ?? '';
-      const currentInterviewAt = interviewDates[application.id] ?? (application.interviewAt ? application.interviewAt.slice(0, 16) : '');
+      const currentNote = notes[application.id] ?? application.recruiterNote ?? application.note ?? '';
+      const currentInterviewAt = interviewDates[application.id] ?? toLocalDateTimeInput(application.interviewAt);
       const score = matchScore(job, candidate.profile);
-      return <article className="pipeline-candidate" key={application.id}><span className="candidate-avatar">{candidate.name.slice(0, 1)}</span><div className="candidate-info"><strong>{candidate.name}</strong><p><a href={`mailto:${candidate.email}`} style={{ color: 'inherit', textDecoration: 'none' }}>{candidate.email}</a> · <a href={`tel:${candidate.profile?.phone || '+91 98765 43210'}`} style={{ color: 'var(--gold-primary)', textDecoration: 'none' }}>{candidate.profile?.phone || '+91 98765 43210'}</a> · {candidate.profile?.college || 'Education not added'}</p><span className="muted-small">Applied {formatDate(application.appliedAt)}{score !== null ? ` · ${score}% skill match` : ''}</span>{application.coverNote && <p className="candidate-cover-snippet">&ldquo;{application.coverNote}&rdquo;</p>}</div><div className="candidate-skills">{(candidate.profile?.skills || []).slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div><div className="pipeline-actions-group"><button type="button" className="button button-secondary button-small" onClick={() => setInspecting({ candidate, job, application })}><Eye size={14} /> View profile</button><label className="field-label status-select-label">Stage<select value={application.status} onChange={(event) => { try { const nextStatus = event.target.value; updateApplication(application.id, nextStatus, currentNote, currentInterviewAt); setError(''); setMessage(`Updated ${candidate.name}'s application to ${nextStatus}.`); } catch (reason) { setError(reason.message || 'Unable to update this application.'); } }}>{statuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label></div>{application.status === 'interview' && <div className="interview-schedule-box"><label className="field-label"><span className="interview-schedule-label"><Calendar size={14} /> Interview date &amp; time</span><input type="datetime-local" value={currentInterviewAt} onChange={(event) => setInterviewDates({ ...interviewDates, [application.id]: event.target.value })} /></label><button className="button button-secondary button-small" type="button" onClick={() => { try { if (!currentInterviewAt) { setError('Choose an interview date and time first.'); setMessage(''); return; } updateApplication(application.id, application.status, currentNote, currentInterviewAt); setError(''); setMessage(`Scheduled interview for ${candidate.name}.`); } catch (reason) { setError(reason.message || 'Unable to save interview schedule.'); } }}>Save schedule</button></div>}<div className="candidate-note"><label className="field-label">Recruiter note<textarea rows="2" value={currentNote} placeholder="Add a private note for your hiring team" onChange={(event) => setNotes({ ...notes, [application.id]: event.target.value })} /></label><button className="button button-quiet button-small" type="button" onClick={() => { try { updateApplication(application.id, application.status, currentNote, currentInterviewAt); setError(''); setMessage(`Saved a note for ${candidate.name}.`); } catch (reason) { setError(reason.message || 'Unable to save this note.'); } }}>Save note</button></div></article>;
+      return <article className="pipeline-candidate" key={application.id}><span className="candidate-avatar">{candidate.name.slice(0, 1)}</span><div className="candidate-info"><strong>{candidate.name}</strong><p><a href={`mailto:${candidate.email}`} style={{ color: 'inherit', textDecoration: 'none' }}>{candidate.email}</a> · <a href={`tel:${candidate.profile?.phone || '+91 98765 43210'}`} style={{ color: 'var(--gold-primary)', textDecoration: 'none' }}>{candidate.profile?.phone || '+91 98765 43210'}</a> · {candidate.profile?.college || 'Education not added'}</p><span className="muted-small">Applied {formatDate(application.appliedAt)}{score !== null ? ` · ${score}% skill match` : ''}</span>{application.coverNote && <p className="candidate-cover-snippet">&ldquo;{application.coverNote}&rdquo;</p>}</div><div className="candidate-skills">{(candidate.profile?.skills || []).slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div><div className="pipeline-actions-group"><button type="button" className="button button-secondary button-small" onClick={() => setInspecting({ candidate, job, application })}><Eye size={14} /> View profile</button><label className="field-label status-select-label">Stage<select value={application.status} onChange={async (event) => { const nextStatus = event.target.value; try { await updateApplication(application.id, nextStatus, currentNote, currentInterviewAt); setError(''); setMessage(`Updated ${candidate.name}'s application to ${nextStatus}.`); } catch (reason) { setError(reason.message || 'Unable to update this application.'); } }}>{statuses.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}</select></label></div>{application.status === 'interview' && <div className="interview-schedule-box"><label className="field-label"><span className="interview-schedule-label"><Calendar size={14} /> Interview date &amp; time</span><input type="datetime-local" value={currentInterviewAt} onChange={(event) => setInterviewDates({ ...interviewDates, [application.id]: event.target.value })} /></label><button className="button button-secondary button-small" type="button" onClick={async () => { try { if (!currentInterviewAt) { setError('Choose an interview date and time first.'); setMessage(''); return; } await updateApplication(application.id, application.status, currentNote, currentInterviewAt); setError(''); setMessage(`Scheduled interview for ${candidate.name}.`); } catch (reason) { setError(reason.message || 'Unable to save interview schedule.'); } }}>Save schedule</button></div>}<div className="candidate-note"><label className="field-label">Recruiter note<textarea rows="2" value={currentNote} placeholder="Add a private note for your hiring team" onChange={(event) => setNotes({ ...notes, [application.id]: event.target.value })} /></label><button className="button button-quiet button-small" type="button" onClick={async () => { try { await updateApplication(application.id, application.status, currentNote, currentInterviewAt); setError(''); setMessage(`Saved a note for ${candidate.name}.`); } catch (reason) { setError(reason.message || 'Unable to save this note.'); } }}>Save note</button></div></article>;
     })}</div> : <div className="empty-state"><UsersRound size={25} /><h3>No candidates yet</h3><p>New applications for this opportunity will appear here.</p><Link className="button button-secondary" to={`/jobs/${job.id}`}>View public job</Link></div>}
     {error && <p className="form-message error-message" role="alert">{error}</p>}
     {message && <p className="form-message success-message">{message}</p>}
@@ -207,18 +214,18 @@ export function RecruiterSettings() {
   const [companyLogo, setCompanyLogo] = useState(profile.companyLogo || '');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     setMessage('');
     setError('');
     try {
-      updateProfile({ companyName, companyLogo });
+      await updateProfile({ companyName, companyLogo });
       setMessage('Company profile saved. Your current job listings now use this branding.');
     } catch (reason) {
       setError(reason.message || 'Unable to save your company profile.');
     }
   }
-  return <div><PageHeading eyebrow="PREFERENCES" title="Company profile" subtitle="Manage your company name and logo. These details are stored locally in this browser." />
+  return <div><PageHeading eyebrow="PREFERENCES" title="Company profile" subtitle="Manage the company name and logo shown on your job listings." />
     <form className="settings-card recruiter-company-settings" onSubmit={submit}>
       <div className="recruiter-company-settings-fields">
         <label className="field-label">Company name<div className="input-wrap"><input required autoComplete="organization" value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Your company name" /></div></label>

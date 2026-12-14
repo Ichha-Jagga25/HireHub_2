@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   Bell,
   Bookmark,
   BriefcaseBusiness,
@@ -67,7 +68,7 @@ function getPageTitle(pathname, role) {
 }
 
 export default function DashboardLayout({ role }) {
-  const { user, logout, applications, notificationReads, markNotificationsRead } = useApp();
+  const { user, logout, applications, notificationReads, markNotificationsRead, setNotice } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
@@ -82,7 +83,9 @@ export default function DashboardLayout({ role }) {
   const title = getPageTitle(location.pathname, role);
 
   useEffect(() => {
-    if (location.pathname.endsWith('/notifications')) markNotificationsRead();
+    if (location.pathname.endsWith('/notifications')) {
+      markNotificationsRead().catch((error) => setNotice(error.message || 'Unable to mark notifications as read.'));
+    }
   }, [location.pathname]);
 
   useEffect(() => {
@@ -121,6 +124,15 @@ export default function DashboardLayout({ role }) {
     setMobileSidebarOpen(false);
   }
 
+  async function handleLogout() {
+    try {
+      await logout();
+      navigate('/');
+    } catch (error) {
+      setNotice(error.message || 'Unable to sign out.');
+    }
+  }
+
   return <div className={`dashboard-shell ${collapsed ? 'sidebar-collapsed' : ''} ${mobileSidebarOpen ? 'mobile-sidebar-open' : ''}`}>
     {mobileSidebarOpen && <button className="mobile-sidebar-backdrop" type="button" aria-label="Close navigation menu" onClick={closeMobileSidebar} />}
     <aside className="app-sidebar">
@@ -155,7 +167,7 @@ export default function DashboardLayout({ role }) {
           <CircleHelp size={16} />
           <span className="dashboard-nav-label">Help & resources</span>
         </Link>
-        <button className="sidebar-logout" type="button" onClick={() => { logout(); navigate('/'); }} title="Log out">
+        <button className="sidebar-logout" type="button" onClick={() => { void handleLogout(); }} title="Log out">
           <LogOut size={16} />
           <span className="dashboard-nav-label">Log out</span>
         </button>
@@ -165,6 +177,7 @@ export default function DashboardLayout({ role }) {
           <span className="account-copy">
             <strong>{user.name}</strong>
             <small>{role === 'seeker' ? 'Job seeker' : 'Recruiter'}</small>
+            {user.googleVerified && <span className="google-verified-badge"><BadgeCheck size={12} />Google Verified</span>}
           </span>
           <ChevronDown size={14} />
         </button>
@@ -196,9 +209,9 @@ export default function DashboardLayout({ role }) {
           </button>
         </div>
         {accountOpen && <div className="account-menu">
-          <div className="account-menu-heading"><strong>{user.name}</strong><span>{user.email}</span></div>
+          <div className="account-menu-heading"><strong>{user.name}</strong><span>{user.email}</span>{user.googleVerified && <span className="google-verified-badge"><BadgeCheck size={12} />Google Verified</span>}</div>
           {secondaryLinks.map(({ label, path, icon: Icon }) => <Link key={`${label}-menu`} to={path} onClick={() => setAccountOpen(false)}><Icon size={15} />{label}</Link>)}
-          <button type="button" onClick={() => { logout(); navigate('/'); }}><LogOut size={15} />Log out</button>
+          <button type="button" onClick={() => { void handleLogout(); }}><LogOut size={15} />Log out</button>
         </div>}
       </header>
       <main className="dashboard-main"><Outlet /></main>

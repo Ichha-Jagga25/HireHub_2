@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext.jsx';
 import { formatDate, getEligibility, matchScore } from '../../utils/jobUtils.js';
 
 export default function JobCard({ job }) {
-  const { user, profile, savedJobIds, toggleSavedJob } = useApp();
+  const { user, profile, savedJobIds, toggleSavedJob, setNotice } = useApp();
   const eligibility = getEligibility(job, profile);
   const score = user?.role === 'seeker' ? matchScore(job, profile) : null;
   const saved = savedJobIds.includes(job.id);
@@ -14,7 +14,7 @@ export default function JobCard({ job }) {
       <div className="job-card-top">
         <CompanyLogo companyName={job.company} logo={job.companyLogo} className="company-mark" />
         <div className="job-card-title"><h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3><p>{job.company}</p></div>
-        {user?.role === 'seeker' && <button className={`icon-button ${saved ? 'saved' : ''}`} type="button" aria-label={saved ? 'Remove saved job' : 'Save job'} onClick={() => toggleSavedJob(job.id)}><Bookmark size={17} /></button>}
+        {user?.role === 'seeker' && <button className={`icon-button ${saved ? 'saved' : ''}`} type="button" aria-label={saved ? 'Remove saved job' : 'Save job'} onClick={() => { void toggleSavedJob(job.id).catch((error) => setNotice(error.message)); }}><Bookmark size={17} /></button>}
       </div>
       <p className="job-meta"><MapPin size={14} /> {job.location} <span className="dot-separator">·</span> {job.mode}</p>
       <p className="job-pay">{job.salary}</p>

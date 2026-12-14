@@ -1,13 +1,97 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { demoAccounts, seedApplications, seedJobs } from '../data/seedData.js';
 import { hashPassword, readStorage, verifyPassword, writeStorage } from '../services/storageService.js';
+import { isSupabaseConfigured, setSupabaseSessionPersistence, supabase } from '../services/supabaseClient.js';
+import { resetUserPreparationState } from '../services/preparationService.js';
 
 const AppContext = createContext(null);
 const KEYS = { accounts: 'hirehub-accounts', jobs: 'hirehub-jobs', applications: 'hirehub-applications' };
 const seedLogosByCompany = new Map(seedJobs.map((job) => [job.company, job.companyLogo]));
 
 function toPublicUser(account) {
-  return { id: account.id, name: account.name, email: account.email, role: account.role };
+  return {
+    id: account.id,
+    name: account.name,
+    email: account.email,
+    role: account.role,
+    googleVerified: account.profile?.googleVerified === true,
+    onboardingComplete: account.profile?.onboardingComplete !== false,
+  };
+}
+
+function mapProfileRowToAccount(authUser, profileRow) {
+  const metadata = authUser.user_metadata || {};
+  return {
+    id: authUser.id,
+    name: profileRow.name || metadata.name || metadata.full_name || authUser.email || '',
+    email: profileRow.email || authUser.email || '',
+    role: profileRow.role === 'recruiter' ? 'recruiter' : 'seeker',
+    savedJobIds: [],
+    profile: {
+      phone: profileRow.phone || '',
+      college: profileRow.college || '',
+      degree: profileRow.degree || '',
+      branch: profileRow.branch || '',
+      graduationYear: profileRow.graduation_year || '',
+      semester: profileRow.semester || '',
+      cgpa: profileRow.cgpa || '',
+      preferredLocation: profileRow.preferred_location || '',
+      skills: profileRow.skills || [],
+      projects: profileRow.projects || '',
+      internships: profileRow.internships || '',
+      certifications: profileRow.certifications || '',
+      resume: profileRow.resume_url || '',
+      github: profileRow.github_url || '',
+      linkedin: profileRow.linkedin_url || '',
+      portfolio: profileRow.portfolio_url || '',
+      companyName: profileRow.company_name || '',
+      companyLogo: profileRow.company_logo || '',
+      officePhone: profileRow.office_phone || '',
+      contactEmail: profileRow.contact_email || '',
+      googleVerified: profileRow.google_verified === true,
+      onboardingComplete: profileRow.onboarding_complete === true,
+    },
+  };
+}
+
+function getDemoProfileRow(demoAccount) {
+  const profile = demoAccount.profile || {};
+  return {
+    name: demoAccount.name,
+    email: demoAccount.email,
+    role: demoAccount.role,
+    phone: profile.phone || '',
+    college: profile.college || '',
+    degree: profile.degree || '',
+    branch: profile.branch || '',
+    graduation_year: profile.graduationYear || '',
+    semester: profile.semester || '',
+    cgpa: profile.cgpa || '',
+    preferred_location: profile.preferredLocation || '',
+    skills: profile.skills || [],
+    projects: profile.projects || '',
+    internships: profile.internships || '',
+    certifications: profile.certifications || '',
+    resume_url: profile.resume || '',
+    github_url: profile.github || '',
+    linkedin_url: profile.linkedin || '',
+    portfolio_url: profile.portfolio || '',
+    company_name: profile.companyName || '',
+    company_logo: profile.companyLogo || '',
+    office_phone: profile.officePhone || '',
+    contact_email: profile.contactEmail || '',
+  };
+}
+
+async function loadSupabaseAccount(authUser) {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', authUser.id)
+    .maybeSingle();
+  if (error) throw new Error(`Unable to load your profile: ${error.message}`);
+  if (!data) throw new Error('Your HireHub profile could not be found. Please contact support.');
+  return mapProfileRowToAccount(authUser, data);
 }
 
 function createRecordId(prefix) {
@@ -29,6 +113,84 @@ function normalizeJobRecord(job) {
   return normalized;
 }
 
+function mapJobRow(row) {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    title: row.title,
+    company: row.company,
+    companyLogo: row.company_logo || '',
+    location: row.location,
+    mode: row.mode,
+    category: row.category,
+    type: row.type,
+    level: row.level,
+    salary: row.salary,
+    skills: row.skills || [],
+    preferredSkills: row.preferred_skills || [],
+    branches: row.branches || [],
+    minYear: row.min_year,
+    description: row.description,
+    responsibilities: row.responsibilities || [],
+    eligibility: row.eligibility || [],
+    selection: row.selection || [],
+    benefits: row.benefits || [],
+    deadline: row.deadline || '',
+    postedAt: row.posted_at,
+    visibility: row.visibility,
+    status: row.status,
+  };
+}
+
+function mapJobToRow(job, ownerId, companyLogo = '') {
+  return {
+    id: job.id,
+    owner_id: ownerId,
+    title: job.title,
+    company: job.company,
+    company_logo: job.companyLogo || companyLogo,
+    location: job.location,
+    mode: job.mode,
+    category: job.category,
+    type: job.type,
+    level: job.level,
+    salary: job.salary,
+    skills: job.skills || [],
+    preferred_skills: job.preferredSkills || [],
+    branches: job.branches || ['Any branch'],
+    min_year: Number(job.minYear || new Date().getFullYear()),
+    description: job.description,
+    responsibilities: job.responsibilities || [],
+    eligibility: job.eligibility || [],
+    selection: job.selection || [],
+    benefits: job.benefits || [],
+    deadline: job.deadline || null,
+    posted_at: job.postedAt || new Date().toISOString().slice(0, 10),
+    visibility: job.visibility || 'public',
+    status: job.status || 'published',
+  };
+}
+
+function mapApplicationRow(row) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    jobId: row.job_id,
+    status: row.status,
+    appliedAt: row.applied_at,
+    interviewAt: row.interview_at || '',
+    coverNote: row.cover_note || '',
+    ...(Object.hasOwn(row, 'recruiter_note') ? { recruiterNote: row.recruiter_note || '' } : {}),
+  };
+}
+
+function mapProfileRowToCandidate(row) {
+  return mapProfileRowToAccount(
+    { id: row.id, email: row.email, user_metadata: { name: row.name } },
+    row
+  );
+}
+
 function readSession() {
   try {
     const value = sessionStorage.getItem('hirehub-session') || localStorage.getItem('hirehub-session');
@@ -43,10 +205,81 @@ export function AppProvider({ children }) {
   const [accounts, setAccounts] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [applications, setApplications] = useState([]);
-  const [notificationReads, setNotificationReads] = useState(() => readStorage('hirehub-notification-reads', {}));
+  const [notificationReads, setNotificationReads] = useState(() => (
+    isSupabaseConfigured ? {} : readStorage('hirehub-notification-reads', {})
+  ));
+  const [remoteCandidateAccounts, setRemoteCandidateAccounts] = useState([]);
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState('');
+  const accountsRef = useRef(accounts);
+  const jobsRef = useRef(jobs);
+  const applicationsRef = useRef(applications);
+  accountsRef.current = accounts;
+  jobsRef.current = jobs;
+  applicationsRef.current = applications;
+
+  async function loadSupabaseJobs() {
+    const { data, error } = await supabase.from('jobs').select('*').order('posted_at', { ascending: false });
+    if (error) throw new Error(`Unable to load jobs: ${error.message}`);
+    const mappedJobs = (data || []).map(mapJobRow);
+    jobsRef.current = mappedJobs;
+    setJobs(mappedJobs);
+  }
+
+  async function loadSupabaseUserData(activeUser) {
+    if (!activeUser) {
+      applicationsRef.current = [];
+      setApplications([]);
+      setRemoteCandidateAccounts([]);
+      return;
+    }
+    setRemoteCandidateAccounts([]);
+
+    const applicationQuery = activeUser.role === 'recruiter'
+      ? supabase.rpc('get_recruiter_applications')
+      : supabase.from('applications')
+        .select('id,job_id,user_id,status,applied_at,interview_at,cover_note,created_at,updated_at');
+    const [applicationResult, savedResult, readResult] = await Promise.all([
+      applicationQuery,
+      activeUser.role === 'seeker'
+        ? supabase.from('saved_jobs').select('job_id').eq('user_id', activeUser.id)
+        : Promise.resolve({ data: [], error: null }),
+      supabase.from('notification_reads').select('application_id').eq('user_id', activeUser.id),
+    ]);
+    if (applicationResult.error) throw new Error(`Unable to load applications: ${applicationResult.error.message}`);
+    if (savedResult.error) throw new Error(`Unable to load saved jobs: ${savedResult.error.message}`);
+    if (readResult.error) throw new Error(`Unable to load notification reads: ${readResult.error.message}`);
+
+    const mappedApplications = (applicationResult.data || []).map(mapApplicationRow);
+    applicationsRef.current = mappedApplications;
+    setApplications(mappedApplications);
+    if (activeUser.role === 'seeker') {
+      const savedJobIds = (savedResult.data || []).map((row) => row.job_id);
+      const nextAccounts = accountsRef.current.map((item) => item.id === activeUser.id
+        ? { ...item, savedJobIds }
+        : item);
+      accountsRef.current = nextAccounts;
+      setAccounts(nextAccounts);
+      setRemoteCandidateAccounts([]);
+    } else {
+      const applicantIds = [...new Set(mappedApplications.map((application) => application.userId))];
+      if (!applicantIds.length) {
+        setRemoteCandidateAccounts([]);
+      } else {
+        const { data: profiles, error: profilesError } = await supabase
+          .from('profiles')
+          .select('*')
+          .in('id', applicantIds);
+        if (profilesError) throw new Error(`Unable to load applicant profiles: ${profilesError.message}`);
+        setRemoteCandidateAccounts((profiles || []).map(mapProfileRowToCandidate));
+      }
+    }
+    setNotificationReads((current) => ({
+      ...current,
+      [activeUser.id]: (readResult.data || []).map((row) => row.application_id),
+    }));
+  }
 
   async function loadAndNormalizeWorkspace() {
     const previousAccounts = readStorage(KEYS.accounts, null);
@@ -139,45 +372,184 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     let active = true;
-    loadAndNormalizeWorkspace().then(({ accountsWithCredentials, storedJobs, storedApplications }) => {
+    let subscription;
+    let sessionRevision = 0;
+
+    async function syncSupabaseSession(session) {
+      const currentRevision = ++sessionRevision;
+      if (!session?.user) {
+        if (active && currentRevision === sessionRevision) {
+          setUser(null);
+          setReady(true);
+        }
+        return;
+      }
+
+      try {
+        const account = await loadSupabaseAccount(session.user);
+        if (!active || currentRevision !== sessionRevision) return;
+        activateSupabaseAccount(account);
+        setReady(true);
+        await loadSupabaseJobs();
+        if (!active || currentRevision !== sessionRevision) return;
+        await loadSupabaseUserData(account);
+      } catch (error) {
+        console.error('HireHub could not load the signed-in profile.', error);
+        if (active && currentRevision === sessionRevision) {
+          setNotice(error.message || 'HireHub could not load your profile.');
+          setReady(true);
+        }
+      }
+    }
+
+    async function initialize() {
+      if (isSupabaseConfigured) {
+        sessionStorage.removeItem('hirehub-session');
+        localStorage.removeItem('hirehub-session');
+        await loadSupabaseJobs();
+        if (!active) return;
+
+        const { data: authData } = supabase.auth.onAuthStateChange((_event, session) => {
+          Promise.resolve().then(() => syncSupabaseSession(session));
+        });
+        subscription = authData.subscription;
+
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        await syncSupabaseSession(data.session);
+        return;
+      }
+
+      const { accountsWithCredentials, storedJobs, storedApplications } = await loadAndNormalizeWorkspace();
       if (!active) return;
+      accountsRef.current = accountsWithCredentials;
+      jobsRef.current = storedJobs;
+      applicationsRef.current = storedApplications;
       setAccounts(accountsWithCredentials);
       setJobs(storedJobs);
       setApplications(storedApplications);
+
       const savedSession = readSession();
       const matchingAccount = savedSession && accountsWithCredentials.find((account) => account.id === savedSession.id);
       setUser(matchingAccount ? toPublicUser(matchingAccount) : null);
       setReady(true);
-    }).catch((error) => {
-      console.error('HireHub could not initialize local demo data.', error);
+    }
+
+    initialize().catch((error) => {
+      console.error('HireHub could not initialize authentication and local demo data.', error);
       if (active) {
-        setNotice(error.message || 'HireHub could not load local data.');
+        setNotice(error.message || 'HireHub could not initialize.');
         setReady(true);
       }
     });
-    return () => { active = false; };
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
   }, []);
 
   function saveAccounts(next) {
-    writeStorage(KEYS.accounts, next);
+    accountsRef.current = next;
+    if (!isSupabaseConfigured) writeStorage(KEYS.accounts, next);
     setAccounts(next);
   }
 
   function saveJobs(next) {
-    writeStorage(KEYS.jobs, next);
+    jobsRef.current = next;
+    if (!isSupabaseConfigured) writeStorage(KEYS.jobs, next);
     setJobs(next);
   }
 
   function saveApplications(next) {
-    writeStorage(KEYS.applications, next);
+    applicationsRef.current = next;
+    if (!isSupabaseConfigured) writeStorage(KEYS.applications, next);
     setApplications(next);
+  }
+
+  function activateSupabaseAccount(account, demoAccount = null) {
+    const existingAccount = accountsRef.current.find((item) => item.email.toLowerCase() === account.email.toLowerCase());
+    const activeAccount = {
+      ...account,
+      savedJobIds: isSupabaseConfigured
+        ? []
+        : account.savedJobIds.length
+          ? account.savedJobIds
+          : existingAccount?.savedJobIds || demoAccount?.savedJobIds || [],
+    };
+    const nextAccounts = accountsRef.current.some((item) => item.id === activeAccount.id)
+      ? accountsRef.current.map((item) => item.id === activeAccount.id ? activeAccount : item)
+      : [...accountsRef.current, activeAccount];
+    accountsRef.current = nextAccounts;
+    setAccounts(nextAccounts);
+
+    if (!isSupabaseConfigured && demoAccount) {
+      if (jobsRef.current.some((job) => job.ownerId === demoAccount.id)) {
+        saveJobs(jobsRef.current.map((job) => job.ownerId === demoAccount.id ? { ...job, ownerId: activeAccount.id } : job));
+      }
+      if (applicationsRef.current.some((application) => application.userId === demoAccount.id)) {
+        saveApplications(applicationsRef.current.map((application) => application.userId === demoAccount.id
+          ? { ...application, userId: activeAccount.id }
+          : application));
+      }
+    }
+
+    setUser(toPublicUser(activeAccount));
+    setNotice('');
+    return activeAccount;
   }
 
   async function login(email, password, remember = false) {
     const normalizedEmail = email.trim().toLowerCase();
+    const demoAccount = demoAccounts.find((item) => item.email.toLowerCase() === normalizedEmail);
+
+    if (isSupabaseConfigured) {
+      setSupabaseSessionPersistence(remember);
+      const { data, error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+
+      if (error) {
+        console.error('Supabase sign-in failed.', error);
+        if (!demoAccount || password !== demoAccount.password || !error.message.toLowerCase().includes('invalid login credentials')) {
+          throw new Error(error.message);
+        }
+
+        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password: demoAccount.password,
+          options: {
+            data: {
+              name: demoAccount.name,
+              role: demoAccount.role,
+              company_name: demoAccount.profile.companyName || '',
+              company_logo: demoAccount.profile.companyLogo || '',
+            },
+          },
+        });
+        if (signUpError) {
+          console.error('Supabase demo account sign-up failed.', signUpError);
+          throw new Error(signUpError.message);
+        }
+        if (!signUpData.user || !signUpData.session) {
+          throw new Error('Demo account created, but no session was returned. Turn off email confirmation in Supabase and try again.');
+        }
+
+        const { error: profileError } = await supabase
+          .from('profiles')
+          .update(getDemoProfileRow(demoAccount))
+          .eq('id', signUpData.user.id);
+        if (profileError) throw new Error(`Demo account was created, but its profile could not be populated: ${profileError.message}`);
+
+        const account = await loadSupabaseAccount(signUpData.user);
+        return toPublicUser(activateSupabaseAccount(account, demoAccount));
+      }
+
+      if (!data.user) throw new Error('Supabase did not return a signed-in user.');
+      const account = await loadSupabaseAccount(data.user);
+      return toPublicUser(activateSupabaseAccount(account, demoAccount));
+    }
+
     const currentAccounts = accounts.length ? accounts : (readStorage(KEYS.accounts, null) || []);
     let account = currentAccounts.find((item) => item.email.toLowerCase() === normalizedEmail);
-    const demoAccount = demoAccounts.find((item) => item.email.toLowerCase() === normalizedEmail);
 
     if (!account && demoAccount) {
       const credentials = await hashPassword(demoAccount.password);
@@ -220,8 +592,81 @@ export function AppProvider({ children }) {
     return nextUser;
   }
 
+  async function loginWithGoogle(role) {
+    if (!isSupabaseConfigured) throw new Error('Google sign-in requires Supabase to be configured.');
+    if (role && !['seeker', 'recruiter'].includes(role)) throw new Error('Choose a valid account type.');
+    setSupabaseSessionPersistence(true);
+    const redirectUrl = new URL('/onboarding', window.location.origin);
+    if (role) redirectUrl.searchParams.set('role', role);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: redirectUrl.toString() },
+    });
+    if (error) {
+      console.error('Google sign-in failed.', error);
+      throw new Error(error.message);
+    }
+  }
+
+  async function completeGoogleOnboarding({ role, companyName = '', companyLogo = '' }) {
+    if (!isSupabaseConfigured || !supabase) throw new Error('Google onboarding requires Supabase to be configured.');
+    if (!user) throw new Error('Sign in with Google to finish setting up your account.');
+    if (!['seeker', 'recruiter'].includes(role)) throw new Error('Choose a valid account type.');
+    if (user.googleVerified !== true) throw new Error('Google verification is required to complete this setup.');
+    const normalizedCompanyName = role === 'recruiter' ? companyName.trim() : '';
+    if (role === 'recruiter' && !normalizedCompanyName) throw new Error('Enter your company name.');
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        role,
+        onboarding_complete: true,
+        company_name: normalizedCompanyName,
+        company_logo: role === 'recruiter' ? companyLogo : '',
+      })
+      .eq('id', user.id)
+      .select('*')
+      .single();
+    if (error) {
+      console.error('Google onboarding could not save the profile.', error);
+      throw new Error(`Unable to save your account setup: ${error.message}`);
+    }
+
+    const updatedAccount = mapProfileRowToAccount({
+      id: user.id,
+      email: user.email,
+      user_metadata: { name: user.name },
+    }, data);
+    return toPublicUser(activateSupabaseAccount(updatedAccount));
+  }
+
   async function register({ name, email, password, role, companyName = '', companyLogo = '' }) {
     const normalizedEmail = email.trim().toLowerCase();
+    if (isSupabaseConfigured) {
+      setSupabaseSessionPersistence(false);
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: {
+            name: name.trim(),
+            role,
+            company_name: role === 'recruiter' ? companyName.trim() : '',
+            company_logo: role === 'recruiter' ? companyLogo : '',
+          },
+        },
+      });
+      if (error) {
+        console.error('Supabase sign-up failed.', error);
+        throw new Error(error.message);
+      }
+      if (!data.user || !data.session) {
+        throw new Error('Account created, but no session was returned. Turn off email confirmation in Supabase for testing, then sign in again.');
+      }
+      const account = await loadSupabaseAccount(data.user);
+      return toPublicUser(activateSupabaseAccount(account));
+    }
+
     if (accounts.some((account) => account.email.toLowerCase() === normalizedEmail)) {
       throw new Error('An account with this email already exists.');
     }
@@ -244,15 +689,103 @@ export function AppProvider({ children }) {
     return nextUser;
   }
 
-  function logout() {
+  async function logout() {
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw new Error(error.message);
+    }
     sessionStorage.removeItem('hirehub-session');
     localStorage.removeItem('hirehub-session');
     setUser(null);
     setNotice('');
   }
 
-  function updateProfile(updates) {
+  async function updateProfile(updates) {
     if (!user) throw new Error('Sign in to update your profile.');
+    if (isSupabaseConfigured) {
+      const profileColumns = {
+        name: 'name',
+        email: 'email',
+        phone: 'phone',
+        college: 'college',
+        degree: 'degree',
+        branch: 'branch',
+        graduationYear: 'graduation_year',
+        semester: 'semester',
+        cgpa: 'cgpa',
+        preferredLocation: 'preferred_location',
+        skills: 'skills',
+        projects: 'projects',
+        internships: 'internships',
+        certifications: 'certifications',
+        resume: 'resume_url',
+        github: 'github_url',
+        linkedin: 'linkedin_url',
+        portfolio: 'portfolio_url',
+        companyName: 'company_name',
+        companyLogo: 'company_logo',
+        officePhone: 'office_phone',
+        contactEmail: 'contact_email',
+      };
+      const profileUpdates = Object.fromEntries(Object.entries(updates)
+        .filter(([key]) => profileColumns[key])
+        .map(([key, value]) => [profileColumns[key], value]));
+      if (updates.email && updates.email.trim().toLowerCase() !== user.email.toLowerCase()) {
+        const requestedEmail = updates.email.trim().toLowerCase();
+        const { data: authData, error: authError } = await supabase.auth.updateUser({ email: requestedEmail });
+        if (authError) throw new Error(`Unable to update your sign-in email: ${authError.message}`);
+        const confirmedEmail = authData.user?.email || user.email;
+        profileUpdates.email = confirmedEmail;
+        if (confirmedEmail !== requestedEmail) {
+          setNotice('Confirm the email change using the message sent to your new address. Your current email remains active until confirmation.');
+        }
+      }
+      if (user.role === 'recruiter' && updates.companyName !== undefined) {
+        profileUpdates.company_name = updates.companyName.trim();
+        if (!profileUpdates.company_name) throw new Error('Enter your company name.');
+      }
+
+      const { data, error } = await supabase
+        .from('profiles')
+        .update(profileUpdates)
+        .eq('id', user.id)
+        .select('*')
+        .single();
+      if (error) throw new Error(`Unable to update your profile: ${error.message}`);
+
+      if (user.role === 'recruiter' && (updates.companyName !== undefined || updates.companyLogo !== undefined)) {
+        const jobUpdates = {
+          ...(updates.companyName !== undefined ? { company: updates.companyName.trim() } : {}),
+          ...(updates.companyLogo !== undefined ? { company_logo: updates.companyLogo } : {}),
+        };
+        const { error: jobError } = await supabase
+          .from('jobs')
+          .update(jobUpdates)
+          .eq('owner_id', user.id);
+        if (jobError) throw new Error(`Profile updated, but company job branding could not be updated: ${jobError.message}`);
+        const mappedUpdates = {
+          ...(updates.companyName !== undefined ? { company: updates.companyName.trim() } : {}),
+          ...(updates.companyLogo !== undefined ? { companyLogo: updates.companyLogo } : {}),
+        };
+        const nextJobs = jobsRef.current.map((job) => job.ownerId === user.id ? { ...job, ...mappedUpdates } : job);
+        jobsRef.current = nextJobs;
+        setJobs(nextJobs);
+      }
+
+      const updatedAccount = mapProfileRowToAccount({
+        id: user.id,
+        email: data.email,
+        user_metadata: { name: data.name },
+      }, data);
+      const existing = accountsRef.current.find((item) => item.id === user.id);
+      const activeAccount = { ...updatedAccount, savedJobIds: existing?.savedJobIds || [] };
+      const nextAccounts = accountsRef.current.map((item) => item.id === user.id ? activeAccount : item);
+      accountsRef.current = nextAccounts;
+      setAccounts(nextAccounts);
+      setUser(toPublicUser(activeAccount));
+      return;
+    }
+
     if (user.role === 'recruiter') {
       const account = accounts.find((item) => item.id === user.id);
       if (!account) throw new Error('The recruiter account could not be found.');
@@ -285,14 +818,39 @@ export function AppProvider({ children }) {
       ? { ...account, name: nextUser.name, email: nextUser.email, profile: { ...account.profile, ...profileUpdates } }
       : account));
     setUser(nextUser);
-    const storage = localStorage.getItem('hirehub-session') ? localStorage : sessionStorage;
-    storage.setItem('hirehub-session', JSON.stringify(nextUser));
+    if (!isSupabaseConfigured) {
+      const storage = localStorage.getItem('hirehub-session') ? localStorage : sessionStorage;
+      storage.setItem('hirehub-session', JSON.stringify(nextUser));
+    }
   }
 
-  function toggleSavedJob(jobId) {
+  async function toggleSavedJob(jobId) {
     if (!user || user.role !== 'seeker') throw new Error('Sign in as a job seeker to save jobs.');
     if (!jobs.some((job) => job.id === jobId && job.status === 'published' && job.visibility === 'public')) {
       throw new Error('This job is not available to save.');
+    }
+    if (isSupabaseConfigured) {
+      const currentAccount = accountsRef.current.find((item) => item.id === user.id);
+      const currentIds = currentAccount?.savedJobIds || [];
+      const wasSaved = currentIds.includes(jobId);
+      const nextIds = wasSaved ? currentIds.filter((id) => id !== jobId) : [...currentIds, jobId];
+      const nextAccounts = accountsRef.current.map((item) => item.id === user.id
+        ? { ...item, savedJobIds: nextIds }
+        : item);
+      accountsRef.current = nextAccounts;
+      setAccounts(nextAccounts);
+      const { error } = wasSaved
+        ? await supabase.from('saved_jobs').delete().eq('user_id', user.id).eq('job_id', jobId)
+        : await supabase.from('saved_jobs').upsert({ user_id: user.id, job_id: jobId }, { onConflict: 'user_id,job_id' });
+      if (error) {
+        const rollback = accountsRef.current.map((item) => item.id === user.id
+          ? { ...item, savedJobIds: currentIds }
+          : item);
+        accountsRef.current = rollback;
+        setAccounts(rollback);
+        throw new Error(`Unable to update saved jobs: ${error.message}`);
+      }
+      return;
     }
     saveAccounts(accounts.map((account) => {
       if (account.id !== user.id) return account;
@@ -301,17 +859,32 @@ export function AppProvider({ children }) {
     }));
   }
 
-  function applyToJob(job, coverNote = '') {
+  async function applyToJob(job, coverNote = '') {
     if (!user || user.role !== 'seeker') throw new Error('Sign in as a job seeker to apply.');
-    const currentJob = jobs.find((item) => item.id === job.id);
+    const currentJob = jobsRef.current.find((item) => item.id === job.id);
     if (!currentJob || currentJob.status !== 'published' || currentJob.visibility !== 'public') {
       throw new Error('This job is no longer accepting applications.');
     }
-    if (applications.some((application) => application.userId === user.id && application.jobId === currentJob.id)) throw new Error('You have already applied to this job.');
+    if (applicationsRef.current.some((application) => application.userId === user.id && application.jobId === currentJob.id)) throw new Error('You have already applied to this job.');
+    const id = createRecordId('app');
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.from('applications').insert({
+        id,
+        user_id: user.id,
+        job_id: currentJob.id,
+        cover_note: coverNote.trim(),
+      }).select('id,job_id,user_id,status,applied_at,interview_at,cover_note').single();
+      if (error) {
+        if (error.code === '23505') throw new Error('You have already applied to this job.');
+        throw new Error(`Unable to submit your application: ${error.message}`);
+      }
+      saveApplications([...applicationsRef.current, mapApplicationRow(data)]);
+      return;
+    }
     const next = [
-      ...applications,
+      ...applicationsRef.current,
       {
-        id: createRecordId('app'),
+        id,
         userId: user.id,
         jobId: currentJob.id,
         status: 'applied',
@@ -324,17 +897,32 @@ export function AppProvider({ children }) {
     saveApplications(next);
   }
 
-  function withdrawApplication(applicationId) {
+  async function withdrawApplication(applicationId) {
     if (!user || user.role !== 'seeker') throw new Error('Sign in as a job seeker to withdraw an application.');
-    const target = applications.find((item) => item.id === applicationId && item.userId === user.id);
+    const target = applicationsRef.current.find((item) => item.id === applicationId && item.userId === user.id);
     if (!target) throw new Error('The application could not be found.');
     if (['offer', 'rejected'].includes(target.status)) {
       throw new Error('Completed applications cannot be withdrawn.');
     }
-    saveApplications(applications.filter((item) => item.id !== applicationId));
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.from('applications')
+        .delete()
+        .eq('id', applicationId)
+        .eq('user_id', user.id)
+        .select('id')
+        .maybeSingle();
+      if (error) throw new Error(`Unable to withdraw your application: ${error.message}`);
+      if (!data) throw new Error('Unable to withdraw your application. It may have already been updated.');
+    }
+    saveApplications(applicationsRef.current.filter((item) => item.id !== applicationId));
   }
 
   async function resetDemoData() {
+    if (isSupabaseConfigured) {
+      if (!user) throw new Error('Sign in to reset your Up Skill progress.');
+      await resetUserPreparationState(user.id);
+      return;
+    }
     localStorage.removeItem(KEYS.accounts);
     localStorage.removeItem(KEYS.jobs);
     localStorage.removeItem(KEYS.applications);
@@ -357,19 +945,36 @@ export function AppProvider({ children }) {
     }
   }
 
-  function createJob(job) {
+  async function createJob(job) {
     if (!user || user.role !== 'recruiter') throw new Error('Only a recruiter can publish jobs.');
     const companyName = accounts.find((account) => account.id === user.id)?.profile?.companyName;
-    const newJob = { ...job, company: companyName || job.company, id: createRecordId('job'), ownerId: user.id, postedAt: new Date().toISOString().slice(0, 10), status: 'published', visibility: 'public' };
-    delete newJob.companyLogo;
-    delete newJob.recruiterId;
-    delete newJob.ownershipState;
-    saveJobs([newJob, ...jobs]);
+    const newJob = {
+      ...job,
+      company: companyName || job.company,
+      companyLogo: accounts.find((account) => account.id === user.id)?.profile?.companyLogo || '',
+      id: createRecordId('job'),
+      ownerId: user.id,
+      postedAt: new Date().toISOString().slice(0, 10),
+      status: 'published',
+      visibility: 'public',
+    };
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.from('jobs')
+        .insert(mapJobToRow(newJob, user.id, newJob.companyLogo))
+        .select('*')
+        .single();
+      if (error) throw new Error(`Unable to publish this job: ${error.message}`);
+      const nextJobs = [mapJobRow(data), ...jobsRef.current];
+      jobsRef.current = nextJobs;
+      setJobs(nextJobs);
+      return;
+    }
+    saveJobs([newJob, ...jobsRef.current]);
   }
 
-  function updateJob(jobId, updates) {
+  async function updateJob(jobId, updates) {
     if (!user || user.role !== 'recruiter') throw new Error('Only a recruiter can edit jobs.');
-    const job = jobs.find((item) => item.id === jobId);
+    const job = jobsRef.current.find((item) => item.id === jobId);
     if (!job || job.ownerId !== user.id) throw new Error('You do not have permission to manage this job.');
     const safeUpdates = { ...updates };
     delete safeUpdates.id;
@@ -377,37 +982,82 @@ export function AppProvider({ children }) {
     delete safeUpdates.recruiterId;
     delete safeUpdates.companyLogo;
     delete safeUpdates.ownershipState;
-    saveJobs(jobs.map((item) => item.id === jobId ? { ...item, ...safeUpdates } : item));
+    if (isSupabaseConfigured) {
+      const mergedJob = { ...job, ...safeUpdates };
+      const { id: ignoredId, owner_id: ignoredOwnerId, ...rowUpdates } = mapJobToRow(mergedJob, user.id);
+      void ignoredId;
+      void ignoredOwnerId;
+      const { data, error } = await supabase.from('jobs')
+        .update(rowUpdates)
+        .eq('id', jobId)
+        .eq('owner_id', user.id)
+        .select('*')
+        .single();
+      if (error) throw new Error(`Unable to update this job: ${error.message}`);
+      const updatedJob = mapJobRow(data);
+      const nextJobs = jobsRef.current.map((item) => item.id === jobId ? updatedJob : item);
+      jobsRef.current = nextJobs;
+      setJobs(nextJobs);
+      return;
+    }
+    saveJobs(jobsRef.current.map((item) => item.id === jobId ? { ...item, ...safeUpdates } : item));
   }
 
-  function updateApplication(applicationId, status, note, interviewAt) {
+  async function updateApplication(applicationId, status, note, interviewAt) {
     if (!user || user.role !== 'recruiter') throw new Error('Only a recruiter can manage applications.');
-    const application = applications.find((item) => item.id === applicationId);
-    const job = application && jobs.find((item) => item.id === application.jobId);
-    const applicant = application && accounts.find((item) => item.id === application.userId && item.role === 'seeker');
+    const application = applicationsRef.current.find((item) => item.id === applicationId);
+    const job = application && jobsRef.current.find((item) => item.id === application.jobId);
+    const applicant = application && (isSupabaseConfigured
+      ? remoteCandidateAccounts.find((item) => item.id === application.userId)
+      : accounts.find((item) => item.id === application.userId && item.role === 'seeker'));
     if (!application || !job || job.ownerId !== user.id || !applicant) {
       throw new Error('You do not have permission to manage this application.');
     }
     const allowedStatuses = ['applied', 'reviewing', 'interview', 'offer', 'rejected'];
     if (!allowedStatuses.includes(status)) throw new Error('Choose a valid application status.');
-    const nextNote = note === undefined ? (application.note || '') : note;
+    const nextNote = note === undefined ? (application.recruiterNote || application.note || '') : note;
     const nextInterviewAt = interviewAt === undefined ? (application.interviewAt || '') : interviewAt;
-    saveApplications(applications.map((item) => item.id === applicationId
+    if (isSupabaseConfigured) {
+      const interviewValue = nextInterviewAt ? new Date(nextInterviewAt).toISOString() : '';
+      const { error } = await supabase.from('applications').update({
+        status,
+        recruiter_note: nextNote,
+        interview_at: interviewValue || null,
+      }).eq('id', applicationId)
+        .eq('job_id', job.id)
+        .select('id')
+        .single();
+      if (error) throw new Error(`Unable to update this application: ${error.message}`);
+      saveApplications(applicationsRef.current.map((item) => item.id === applicationId
+        ? { ...item, status, recruiterNote: nextNote, interviewAt: interviewValue }
+        : item));
+      return;
+    }
+    saveApplications(applicationsRef.current.map((item) => item.id === applicationId
       ? { ...item, status, note: nextNote, interviewAt: nextInterviewAt }
       : item));
   }
 
-  function markNotificationsRead() {
+  async function markNotificationsRead() {
     if (!user) return;
-    const relevantIds = applications.filter((application) => {
+    const relevantIds = applicationsRef.current.filter((application) => {
       if (user.role === 'seeker') return application.userId === user.id;
-      const job = jobs.find((item) => item.id === application.jobId);
+      const job = jobsRef.current.find((item) => item.id === application.jobId);
       return job?.ownerId === user.id;
     }).map((application) => application.id);
     const existingIds = notificationReads[user.id] || [];
     if (relevantIds.every((id) => existingIds.includes(id))) return;
+    if (isSupabaseConfigured) {
+      const readRows = relevantIds.filter((id) => !existingIds.includes(id))
+        .map((applicationId) => ({ user_id: user.id, application_id: applicationId }));
+      if (readRows.length) {
+        const { error } = await supabase.from('notification_reads')
+          .upsert(readRows, { onConflict: 'user_id,application_id', ignoreDuplicates: true });
+        if (error) throw new Error(`Unable to mark notifications as read: ${error.message}`);
+      }
+    }
     const next = { ...notificationReads, [user.id]: [...new Set([...existingIds, ...relevantIds])] };
-    writeStorage('hirehub-notification-reads', next);
+    if (!isSupabaseConfigured) writeStorage('hirehub-notification-reads', next);
     setNotificationReads(next);
   }
 
@@ -436,25 +1086,30 @@ export function AppProvider({ children }) {
   const visibleApplications = useMemo(() => {
     if (user?.role === 'recruiter') {
       return applications.filter((application) => recruiterJobIds.has(application.jobId)
-        && accounts.some((item) => item.id === application.userId && item.role === 'seeker'));
+        && (isSupabaseConfigured
+          ? remoteCandidateAccounts.some((item) => item.id === application.userId)
+          : accounts.some((item) => item.id === application.userId && item.role === 'seeker')));
     }
     if (user?.role === 'seeker') {
       return applications
         .filter((application) => application.userId === user.id && jobs.some((job) => job.id === application.jobId))
-        .map(({ note, ...application }) => application);
+        .map(({ note, recruiterNote, ...application }) => application);
     }
     return [];
-  }, [applications, jobs, recruiterJobIds, accounts, user]);
-  const candidateAccounts = useMemo(() => {
+  }, [applications, jobs, recruiterJobIds, accounts, remoteCandidateAccounts, user]);
+  const localCandidateAccounts = useMemo(() => {
     if (user?.role !== 'recruiter') return [];
     const applicantIds = new Set(visibleApplications.map((application) => application.userId));
     return accounts.filter((item) => item.role === 'seeker' && applicantIds.has(item.id));
   }, [accounts, user, visibleApplications]);
+  const candidateAccounts = user?.role === 'recruiter'
+    ? isSupabaseConfigured ? remoteCandidateAccounts : localCandidateAccounts
+    : [];
   const value = useMemo(() => ({
     user, profile: account?.profile || {}, savedJobIds: account?.savedJobIds || [],
     jobs: publicJobs, recruiterJobs, applications: visibleApplications, recruiterApplications: user?.role === 'recruiter' ? visibleApplications : [],
     candidateAccounts, notificationReads: notificationReads[user?.id] || [], markNotificationsRead, ready, notice, setNotice, login, register, logout,
-    updateProfile, toggleSavedJob, applyToJob, withdrawApplication, createJob, updateJob, updateApplication, resetDemoData,
+    updateProfile, loginWithGoogle, completeGoogleOnboarding, toggleSavedJob, applyToJob, withdrawApplication, createJob, updateJob, updateApplication, resetDemoData,
   }), [user, account, publicJobs, recruiterJobs, visibleApplications, candidateAccounts, notificationReads, ready, notice]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

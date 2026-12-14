@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BriefcaseBusiness,
   Building2,
@@ -19,19 +19,53 @@ import PrepSkillGapsTab from './PrepSkillGapsTab.jsx';
 import PrepInterviewTab from './PrepInterviewTab.jsx';
 import PrepProgressTab from './PrepProgressTab.jsx';
 import {
+  fetchUserPreparationState,
   loadUserPreparationState,
   saveUserPreparationState,
 } from '../../services/preparationService.js';
+import { isSupabaseConfigured } from '../../services/supabaseClient.js';
 
 export default function PrepareForJob({ jobs = [], user, profile }) {
   // Load initial persisted state for the logged-in user
   const [prepState, setPrepState] = useState(() => loadUserPreparationState(user?.id));
+  const [preparationLoaded, setPreparationLoaded] = useState(!isSupabaseConfigured);
+  const [loadedForUser, setLoadedForUser] = useState(isSupabaseConfigured ? null : user?.id);
+  const [persistenceError, setPersistenceError] = useState('');
+  const previousPrepState = useRef(prepState);
   const [isExpanded, setIsExpanded] = useState(() => {
     // If user has a selected job saved, default to expanded, otherwise collapsed
     const saved = loadUserPreparationState(user?.id);
     return Boolean(saved?.selectedJobId);
   });
-  const [activeTab, setActiveTab] = useState('overview');
+  const activeTab = prepState.activeTab || 'overview';
+
+  useEffect(() => {
+    let active = true;
+    setPreparationLoaded(!isSupabaseConfigured);
+    if (!isSupabaseConfigured) {
+      const saved = loadUserPreparationState(user?.id);
+      previousPrepState.current = saved;
+      setPrepState(saved);
+      setIsExpanded(Boolean(saved.selectedJobId));
+      setLoadedForUser(user?.id);
+      return undefined;
+    }
+    setLoadedForUser(null);
+    if (!user?.id) return undefined;
+    fetchUserPreparationState(user.id).then((saved) => {
+      if (!active) return;
+      previousPrepState.current = saved;
+      setPrepState(saved);
+      setIsExpanded(Boolean(saved.selectedJobId));
+      setPreparationLoaded(true);
+      setLoadedForUser(user.id);
+    }).catch((error) => {
+      if (!active) return;
+      setPersistenceError(error.message || 'Unable to load Up Skill progress.');
+      setPreparationLoaded(true);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
 
   // Filter only published jobs for preparation selection
   const publishedJobs = useMemo(
@@ -41,20 +75,30 @@ export default function PrepareForJob({ jobs = [], user, profile }) {
 
   // Set default selected job if none selected yet
   useEffect(() => {
-    if (!prepState.selectedJobId && publishedJobs.length > 0) {
+    if (preparationLoaded && loadedForUser === user?.id && !prepState.selectedJobId && publishedJobs.length > 0) {
       setPrepState((prev) => ({
         ...prev,
         selectedJobId: publishedJobs[0].id,
       }));
     }
-  }, [publishedJobs, prepState.selectedJobId]);
+  }, [publishedJobs, prepState.selectedJobId, preparationLoaded, loadedForUser, user?.id]);
 
   // Persist state changes whenever prepState changes
   useEffect(() => {
-    if (user?.id) {
-      saveUserPreparationState(user.id, prepState);
-    }
-  }, [user?.id, prepState]);
+    if (!preparationLoaded || !user?.id || loadedForUser !== user.id) return;
+    const previous = previousPrepState.current;
+    previousPrepState.current = prepState;
+    const changedKeys = ['selectedJobId', 'activeTab', 'jobs', 'skillStatus']
+      .filter((key) => JSON.stringify(previous?.[key]) !== JSON.stringify(prepState[key]));
+    if (!changedKeys.length) return;
+    saveUserPreparationState(user.id, prepState, changedKeys)
+      .then(() => setPersistenceError(''))
+      .catch((error) => setPersistenceError(error.message || 'Unable to save Up Skill progress.'));
+  }, [user?.id, prepState, preparationLoaded, loadedForUser]);
+
+  const handleTabSelect = (tab) => {
+    setPrepState((prev) => ({ ...prev, activeTab: tab }));
+  };
 
   const selectedJob = useMemo(() => {
     return publishedJobs.find((j) => j.id === prepState.selectedJobId) || publishedJobs[0] || null;
@@ -233,6 +277,7 @@ export default function PrepareForJob({ jobs = [], user, profile }) {
       {/* Expanded Preparation Workspace */}
       {isExpanded && (
         <div id="prep-workspace-panel" className="prep-workspace-body">
+          {persistenceError && <p className="form-message error-message" role="alert">{persistenceError}</p>}
           {/* Job Selection Toolbar */}
           <div className="prep-job-selector-bar">
             <div className="selector-field-wrap">
@@ -278,7 +323,7 @@ export default function PrepareForJob({ jobs = [], user, profile }) {
                   aria-selected={isActive}
                   aria-controls={`tabpanel-${tab.id}`}
                   className={`prep-tab-btn ${isActive ? 'active' : ''}`}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleTabSelect(tab.id)}
                 >
                   <Icon size={16} />
                   <span>{tab.label}</span>
@@ -295,7 +340,7 @@ export default function PrepareForJob({ jobs = [], user, profile }) {
                   <PrepOverviewTab
                     job={selectedJob}
                     profile={profile}
-                    onNavigateTab={setActiveTab}
+                    onNavigateTab={handleTabSelect}
                   />
                 )}
 
@@ -324,7 +369,7 @@ export default function PrepareForJob({ jobs = [], user, profile }) {
                     userJobPrep={currentJobPrep}
                     onToggleChecklistItem={handleToggleChecklistItem}
                     onResetPrep={handleResetPrep}
-                    onNavigateTab={setActiveTab}
+                    onNavigateTab={handleTabSelect}
                   />
                 )}
               </>
